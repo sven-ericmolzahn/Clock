@@ -44,6 +44,7 @@ struct WorldClocksSettingsTab: View {
 }
 
 private struct WorldClockCard: View {
+    @Environment(AppState.self) private var appState
     @Binding var clock: WorldClock
     var onDelete: () -> Void
 
@@ -80,6 +81,21 @@ private struct WorldClockCard: View {
             }
             .toggleStyle(.switch)
             .controlSize(.mini)
+
+            if appState.sprintEnabled {
+                HStack {
+                    Label("Team size", systemImage: "person.2")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(clock.teamSize)")
+                        .font(.caption.monospacedDigit())
+                        .frame(minWidth: 18, alignment: .trailing)
+                    Stepper("", value: $clock.teamSize, in: 0...99)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                }
+            }
         }
         .padding(10)
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 8))

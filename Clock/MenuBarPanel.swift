@@ -1,22 +1,31 @@
 import SwiftUI
 
+enum PanelTab: Hashable {
+    case clocks
+    case sprint
+}
+
 struct MenuBarPanel: View {
     @Environment(AppState.self) private var appState
     @State private var converterInput = ""
     @FocusState private var isConverterFocused: Bool
+    @State private var selectedTab: PanelTab = .clocks
 
     var body: some View {
         VStack(spacing: 12) {
-            CalendarView()
-
-            if !appState.worldClocks.isEmpty {
-                converterField
-
-                Divider()
-
-                ForEach(appState.worldClocks) { clock in
-                    WorldClockRow(clock: clock, overrideDate: converterDate)
+            if appState.sprintEnabled {
+                Picker("", selection: $selectedTab) {
+                    Text("Clocks").tag(PanelTab.clocks)
+                    Text("Sprint").tag(PanelTab.sprint)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            if selectedTab == .sprint && appState.sprintEnabled {
+                SprintView()
+            } else {
+                clocksContent
             }
 
             Divider()
@@ -32,7 +41,39 @@ struct MenuBarPanel: View {
             }
         }
         .padding()
-        .frame(minWidth: 250, idealWidth: 300)
+        .frame(minWidth: panelMinWidth, idealWidth: panelIdealWidth)
+        .onChange(of: appState.sprintEnabled) { _, enabled in
+            if !enabled { selectedTab = .clocks }
+        }
+    }
+
+    private var isSprintTabActive: Bool {
+        appState.sprintEnabled && selectedTab == .sprint
+    }
+
+    private var panelMinWidth: CGFloat {
+        isSprintTabActive ? 360 : 250
+    }
+
+    private var panelIdealWidth: CGFloat {
+        isSprintTabActive ? 400 : 300
+    }
+
+    @ViewBuilder
+    private var clocksContent: some View {
+        VStack(spacing: 12) {
+            CalendarView()
+
+            if !appState.worldClocks.isEmpty {
+                converterField
+
+                Divider()
+
+                ForEach(appState.worldClocks) { clock in
+                    WorldClockRow(clock: clock, overrideDate: converterDate)
+                }
+            }
+        }
     }
 
     // MARK: - Converter

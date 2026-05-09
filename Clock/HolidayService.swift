@@ -44,6 +44,35 @@ final class HolidayService {
         return nextHolidays[code]
     }
 
+    private static let dateParser: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        return f
+    }()
+
+    /// Holidays for `clock`'s country whose date falls in `range` (inclusive).
+    /// Returns dates as start-of-day in the local calendar so they compare against
+    /// other start-of-day dates from `Sprint.workdays`.
+    func holidays(for clock: WorldClock, in range: ClosedRange<Date>) -> [(date: Date, name: String)] {
+        guard let code = resolveCountryCode(for: clock)?.uppercased(),
+              let entries = cache[code] else { return [] }
+
+        let calendar = Calendar.current
+        let lower = calendar.startOfDay(for: range.lowerBound)
+        let upper = calendar.startOfDay(for: range.upperBound)
+
+        return entries.compactMap { holiday -> (date: Date, name: String)? in
+            guard let parsed = Self.dateParser.date(from: holiday.date) else { return nil }
+            let components = Self.dateParser.calendar.dateComponents([.year, .month, .day], from: parsed)
+            guard let localDate = calendar.date(from: components) else { return nil }
+            let day = calendar.startOfDay(for: localDate)
+            guard day >= lower, day <= upper else { return nil }
+            return (day, holiday.localName)
+        }
+    }
+
     func fetchIfNeeded(for clock: WorldClock) {
         guard let code = resolveCountryCode(for: clock)?.uppercased(), !code.isEmpty else { return }
         guard !inFlight.contains(code) else { return }

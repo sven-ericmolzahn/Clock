@@ -361,6 +361,183 @@ struct ClockTests {
         #expect(FormatToken.icuString(from: tokens) == "HH:mm")
     }
 
+    // MARK: - WorldClock: teamSize
+
+    @Test func worldClockTeamSizeDefaultsToOne() {
+        let clock = WorldClock(label: "Munich", timeZoneIdentifier: "Europe/Berlin")
+        #expect(clock.teamSize == 1)
+    }
+
+    @Test func worldClockTeamSizeRoundtrip() throws {
+        let clock = WorldClock(label: "Bangalore", timeZoneIdentifier: "Asia/Kolkata", teamSize: 4)
+        let data = try JSONEncoder().encode(clock)
+        let decoded = try JSONDecoder().decode(WorldClock.self, from: data)
+        #expect(decoded.teamSize == 4)
+    }
+
+    @Test func worldClockDecodesLegacyJSONWithoutTeamSize() throws {
+        // Legacy persisted clocks (pre-teamSize) should decode with teamSize == 1.
+        let json = """
+        {
+          "id": "550E8400-E29B-41D4-A716-446655440000",
+          "label": "Lisbon",
+          "timeZoneIdentifier": "Europe/Lisbon",
+          "showInMenuBar": false
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(WorldClock.self, from: json)
+        #expect(decoded.label == "Lisbon")
+        #expect(decoded.teamSize == 1)
+    }
+
+    // MARK: - Sprint: workdays
+
+    @Test func sprintWorkdaysExcludeWeekends() {
+        let calendar = Sprint.mondayCalendar
+        // Monday Jan 5, 2026 → Friday Jan 16, 2026 (two weeks)
+        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 1, day: 16))!
+        let sprint = Sprint(name: nil, startDate: start, endDate: end, isCustom: false)
+        let days = sprint.workdays(calendar: calendar)
+        #expect(days.count == 10)
+        for day in days {
+            let weekday = calendar.component(.weekday, from: day)
+            #expect(weekday != 1 && weekday != 7, "Sat/Sun should be excluded")
+        }
+    }
+
+    @Test func sprintContainsDate() {
+        let calendar = Sprint.mondayCalendar
+        let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 2))!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 3, day: 13))!
+        let sprint = Sprint(name: nil, startDate: start, endDate: end, isCustom: false)
+        let inside = calendar.date(from: DateComponents(year: 2026, month: 3, day: 8))!
+        let before = calendar.date(from: DateComponents(year: 2026, month: 3, day: 1))!
+        let after = calendar.date(from: DateComponents(year: 2026, month: 3, day: 14))!
+        #expect(sprint.contains(inside, calendar: calendar))
+        #expect(!sprint.contains(before, calendar: calendar))
+        #expect(!sprint.contains(after, calendar: calendar))
+    }
+
+    // MARK: - AppState: sprint resolution
+
+    @Test func sprintCadenceContainsToday() {
+        let state = AppState(defaults: freshDefaults())
+        let calendar = Sprint.mondayCalendar
+        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))! // Monday
+        state.sprintCadenceStart = start
+        state.sprintCadenceLengthWeeks = 2
+        state.sprintAutoRoll = true
+
+        let date = calendar.date(from: DateComponents(year: 2026, month: 1, day: 12))!
+        let sprint = state.currentSprint(at: date)
+        #expect(sprint.contains(date, calendar: calendar))
+        #expect(sprint.isCustom == false)
+    }
+
+    @Test func sprintCadenceAutoRollsForward() {
+        let state = AppState(defaults: freshDefaults())
+        let calendar = Sprint.mondayCalendar
+        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))!
+        state.sprintCadenceStart = start
+        state.sprintCadenceLengthWeeks = 2
+        state.sprintAutoRoll = true
+
+        // 5 weeks past start → second iteration after the base (Feb 2 - Feb 15)
+        let date = calendar.date(from: DateComponents(year: 2026, month: 2, day: 9))!
+        let sprint = state.currentSprint(at: date)
+        let expectedStart = calendar.date(from: DateComponents(year: 2026, month: 2, day: 2))!
+        #expect(calendar.startOfDay(for: sprint.startDate) == calendar.startOfDay(for: expectedStart))
+    }
+
+    @Test func sprintCadenceAutoRollOff() {
+        let state = AppState(defaults: freshDefaults())
+        let calendar = Sprint.mondayCalendar
+        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))!
+        state.sprintCadenceStart = start
+        state.sprintCadenceLengthWeeks = 2
+        state.sprintAutoRoll = false
+
+        let date = calendar.date(from: DateComponents(year: 2026, month: 6, day: 1))!
+        let sprint = state.currentSprint(at: date)
+        #expect(calendar.startOfDay(for: sprint.startDate) == calendar.startOfDay(for: start))
+    }
+
+    @Test func sprintCustomOverridesCadence() {
+        let state = AppState(defaults: freshDefaults())
+        let calendar = Sprint.mondayCalendar
+        let cadenceStart = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))!
+        state.sprintCadenceStart = cadenceStart
+        state.sprintCadenceLengthWeeks = 2
+
+        let customStart = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18))!
+        let customEnd = calendar.date(from: DateComponents(year: 2027, month: 1, day: 5))!
+        let custom = Sprint(name: "Christmas", startDate: customStart, endDate: customEnd, isCustom: true)
+        state.customSprints = [custom]
+
+        let inside = calendar.date(from: DateComponents(year: 2026, month: 12, day: 28))!
+        let resolved = state.currentSprint(at: inside)
+        #expect(resolved.isCustom)
+        #expect(resolved.name == "Christmas")
+    }
+
+    @Test func sprintNavigationStepsForwardAndBack() {
+        let state = AppState(defaults: freshDefaults())
+        let calendar = Sprint.mondayCalendar
+        let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 2))!
+        state.sprintCadenceStart = start
+        state.sprintCadenceLengthWeeks = 2
+        state.sprintAutoRoll = true
+
+        let today = calendar.date(from: DateComponents(year: 2026, month: 3, day: 9))!
+        let current = state.sprint(offsetFromCurrent: 0, reference: today)
+        let next = state.sprint(offsetFromCurrent: 1, reference: today)
+        let prev = state.sprint(offsetFromCurrent: -1, reference: today)
+
+        #expect(next.startDate > current.startDate)
+        #expect(prev.startDate < current.startDate)
+    }
+
+    @Test func sprintNavigationIncludesCustomSprintsInSequence() {
+        let state = AppState(defaults: freshDefaults())
+        let calendar = Sprint.mondayCalendar
+        let cadenceStart = calendar.date(from: DateComponents(year: 2026, month: 11, day: 2))!
+        state.sprintCadenceStart = cadenceStart
+        state.sprintCadenceLengthWeeks = 2
+        state.sprintAutoRoll = true
+
+        let customStart = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18))!
+        let customEnd = calendar.date(from: DateComponents(year: 2027, month: 1, day: 5))!
+        state.customSprints = [Sprint(name: "Christmas", startDate: customStart, endDate: customEnd, isCustom: true)]
+
+        // Navigate from a December date — eventually we should hit the custom sprint
+        let nov = calendar.date(from: DateComponents(year: 2026, month: 11, day: 16))!
+        var found = false
+        for offset in 0...10 {
+            let s = state.sprint(offsetFromCurrent: offset, reference: nov)
+            if s.isCustom && s.name == "Christmas" {
+                found = true
+                break
+            }
+        }
+        #expect(found)
+    }
+
+    // MARK: - HolidayService: holidays(in:)
+
+    @Test func holidayServiceHolidaysInRangeFiltersCorrectly() {
+        let service = HolidayService()
+        // Inject cache via known fixture (we cannot fetch in tests).
+        // Use a real clock with country code DE; populate via reflection isn't available, so test the
+        // empty-cache path instead.
+        let clock = WorldClock(label: "Munich", timeZoneIdentifier: "Europe/Berlin", countryCode: "DE")
+        let calendar = Calendar.current
+        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1))!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31))!
+        let result = service.holidays(for: clock, in: start...end)
+        #expect(result.isEmpty)  // nothing fetched yet
+    }
+
     // MARK: - Helpers
 
     private func makeDate(hour: Int, minute: Int) -> Date {

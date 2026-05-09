@@ -1,0 +1,69 @@
+import Foundation
+
+struct Sprint: Identifiable, Codable, Hashable {
+    var id: UUID
+    var name: String?
+    var startDate: Date
+    var endDate: Date
+    var isCustom: Bool
+
+    init(id: UUID = UUID(), name: String? = nil, startDate: Date, endDate: Date, isCustom: Bool) {
+        self.id = id
+        self.name = name
+        self.startDate = startDate
+        self.endDate = endDate
+        self.isCustom = isCustom
+    }
+
+    func contains(_ date: Date, calendar: Calendar = .current) -> Bool {
+        let day = calendar.startOfDay(for: date)
+        return day >= calendar.startOfDay(for: startDate) && day <= calendar.startOfDay(for: endDate)
+    }
+
+    func overlaps(_ other: Sprint, calendar: Calendar = .current) -> Bool {
+        let aStart = calendar.startOfDay(for: startDate)
+        let aEnd = calendar.startOfDay(for: endDate)
+        let bStart = calendar.startOfDay(for: other.startDate)
+        let bEnd = calendar.startOfDay(for: other.endDate)
+        return aStart <= bEnd && bStart <= aEnd
+    }
+
+    var displayTitle: String {
+        if let name, !name.isEmpty { return name }
+        return Self.dateRangeText(start: startDate, end: endDate)
+    }
+
+    var dateRangeText: String {
+        Self.dateRangeText(start: startDate, end: endDate)
+    }
+
+    static func dateRangeText(start: Date, end: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: Locale.preferredLanguages[0])
+        formatter.dateFormat = "MMM d"
+        return "\(formatter.string(from: start)) – \(formatter.string(from: end))"
+    }
+
+    /// Mon-Fri days in [startDate, endDate], at start-of-day in `calendar`.
+    func workdays(calendar: Calendar = mondayCalendar) -> [Date] {
+        var days: [Date] = []
+        var cursor = calendar.startOfDay(for: startDate)
+        let last = calendar.startOfDay(for: endDate)
+        while cursor <= last {
+            let weekday = calendar.component(.weekday, from: cursor)
+            // Sunday = 1, Saturday = 7 in Gregorian (independent of firstWeekday)
+            if weekday != 1 && weekday != 7 {
+                days.append(cursor)
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return days
+    }
+
+    static var mondayCalendar: Calendar {
+        var cal = Calendar.current
+        cal.firstWeekday = 2
+        return cal
+    }
+}
