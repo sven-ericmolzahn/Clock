@@ -191,6 +191,75 @@ struct ClockTests {
         #expect(state2.worldClocksFirst == true)
     }
 
+    // MARK: - AppState: showSeconds
+
+    @Test func appStateShowSecondsDefaultsFalse() {
+        let state = AppState(defaults: freshDefaults())
+        #expect(state.showSeconds == false)
+    }
+
+    @Test func appStatePersistsShowSeconds() {
+        let defaults = freshDefaults()
+        let state = AppState(defaults: defaults)
+        state.showSeconds = true
+
+        let state2 = AppState(defaults: defaults)
+        #expect(state2.showSeconds == true)
+    }
+
+    @Test func appStateMenuBarTextInsertsSecondsWhenEnabled() {
+        let state = AppState(defaults: freshDefaults())
+        state.menuBarFormat = "HH:mm"
+        state.currentDate = Calendar.current.date(
+            from: DateComponents(year: 2026, month: 1, day: 15, hour: 14, minute: 23, second: 7))!
+
+        #expect(state.menuBarText == "14:23")
+        state.showSeconds = true
+        #expect(state.menuBarText == "14:23:07")
+    }
+
+    @Test func appStateMenuBarTextSecondsOnlyAffectsLocalTime() {
+        let state = AppState(defaults: freshDefaults())
+        state.menuBarFormat = "HH:mm"
+        state.worldClockFormat = "HH:mm"
+        state.showSeconds = true
+        state.addWorldClock(label: "Tokyo", timeZoneIdentifier: "Asia/Tokyo")
+        state.worldClocks[0].showInMenuBar = true
+
+        // The world clock segment keeps the minute-only world clock format.
+        let text = state.menuBarText
+        let tokyoSegment = text.components(separatedBy: " | ").first { $0.contains("Tokyo") }
+        #expect(tokyoSegment != nil)
+        #expect(tokyoSegment?.filter { $0 == ":" }.count == 1)
+    }
+
+    // MARK: - String: insertingSeconds
+
+    @Test func insertingSecondsDisabledReturnsUnchanged() {
+        #expect("HH:mm".insertingSeconds(false) == "HH:mm")
+    }
+
+    @Test func insertingSecondsAddsAfterMinutes() {
+        #expect("HH:mm".insertingSeconds(true) == "HH:mm:ss")
+    }
+
+    @Test func insertingSecondsPreservesTrailingTokens() {
+        #expect("h:mm a".insertingSeconds(true) == "h:mm:ss a")
+        #expect("EEE HH:mm".insertingSeconds(true) == "EEE HH:mm:ss")
+    }
+
+    @Test func insertingSecondsReusesDotSeparator() {
+        #expect("HH.mm".insertingSeconds(true) == "HH.mm.ss")
+    }
+
+    @Test func insertingSecondsNoOpWhenAlreadyPresent() {
+        #expect("HH:mm:ss".insertingSeconds(true) == "HH:mm:ss")
+    }
+
+    @Test func insertingSecondsNoOpWhenNoMinuteField() {
+        #expect("EEEE, d MMMM".insertingSeconds(true) == "EEEE, d MMMM")
+    }
+
     // MARK: - HolidayService: countryCode
 
     @Test func holidayServiceCountryCodeForKnownZone() {

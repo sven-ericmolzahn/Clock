@@ -20,6 +20,10 @@ final class AppState {
         didSet { defaults.set(worldClocksFirst, forKey: "worldClocksFirst") }
     }
 
+    var showSeconds: Bool {
+        didSet { defaults.set(showSeconds, forKey: "showSeconds") }
+    }
+
     // MARK: - Sprint Settings
 
     var sprintEnabled: Bool {
@@ -58,7 +62,7 @@ final class AppState {
     var menuBarText: String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: Locale.preferredLanguages[0])
-        formatter.dateFormat = menuBarFormat
+        formatter.dateFormat = menuBarFormat.insertingSeconds(showSeconds)
         let localText = formatter.string(from: currentDate)
 
         let parts = worldClocks.filter(\.showInMenuBar).compactMap { clock -> String? in
@@ -86,6 +90,7 @@ final class AppState {
         self.menuBarFormat = defaults.string(forKey: "menuBarFormat") ?? "HH:mm"
         self.worldClockFormat = defaults.string(forKey: "worldClockFormat") ?? "HH:mm"
         self.worldClocksFirst = defaults.bool(forKey: "worldClocksFirst")
+        self.showSeconds = defaults.bool(forKey: "showSeconds")
 
         self.sprintEnabled = defaults.bool(forKey: "sprintEnabled")
         self.sprintCadenceStart = (defaults.object(forKey: "sprintCadenceStart") as? Date) ?? Self.mostRecentMonday()
@@ -244,5 +249,25 @@ final class AppState {
         let weekday = calendar.component(.weekday, from: day) // Sunday = 1, Monday = 2, ...
         let daysSinceMonday = (weekday + 5) % 7 // Mon→0, Tue→1, ..., Sun→6
         return calendar.date(byAdding: .day, value: -daysSinceMonday, to: day) ?? day
+    }
+}
+
+extension String {
+    /// Returns the ICU format string with a seconds token appended after the minute
+    /// field, reusing whatever separator precedes the minutes (defaults to ":").
+    /// Returns the string unchanged when `enabled` is false, seconds are already
+    /// present, or there is no minute field to attach them to.
+    func insertingSeconds(_ enabled: Bool) -> String {
+        guard enabled, !contains("ss"), let range = range(of: "mm") else { return self }
+
+        let separator: String
+        if range.lowerBound > startIndex {
+            let preceding = self[index(before: range.lowerBound)]
+            separator = (preceding == ":" || preceding == ".") ? String(preceding) : ":"
+        } else {
+            separator = ":"
+        }
+
+        return replacingCharacters(in: range, with: "mm" + separator + "ss")
     }
 }

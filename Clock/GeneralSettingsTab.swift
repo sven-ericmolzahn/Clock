@@ -33,6 +33,7 @@ struct GeneralSettingsTab: View {
                     presets: Self.menuBarPresets,
                     currentDate: appState.currentDate
                 )
+                Toggle("Show seconds", isOn: $appState.showSeconds)
             }
 
             Section {
