@@ -30,6 +30,10 @@ struct MenuBarPanel: View {
 
             Divider()
 
+            if case .updateAvailable(let version, let url) = appState.updateChecker.state {
+                updateBanner(version: version, url: url)
+            }
+
             HStack(spacing: 8) {
                 SettingsLink {
                     Text("Settings...")
@@ -79,43 +83,77 @@ struct MenuBarPanel: View {
 
     // MARK: - Update Check
 
+    /// Compact icon-only control so the footer always fits Settings and Quit.
+    /// The state is spelled out in the tooltip; an available update gets its
+    /// own banner above the footer.
     @ViewBuilder
     private var updateControl: some View {
         let checker = appState.updateChecker
         switch checker.state {
-        case .idle:
-            Button("Check for updates...") {
-                checker.check()
-            }
         case .checking:
-            HStack(spacing: 4) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Checking…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        case .upToDate:
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                Text("Up to date")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .onTapGesture { checker.reset() }
-        case .updateAvailable(let version, let url):
-            Link(destination: url) {
-                Label("Update to \(version)", systemImage: "arrow.down.circle.fill")
-            }
-        case .error:
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 22, height: 22)
+                .help("Checking for updates…")
+        case .idle, .upToDate, .updateAvailable, .error:
             Button {
                 checker.check()
             } label: {
-                Label("Retry update check", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                updateIcon(for: checker.state)
+                    .frame(width: 22, height: 22)
             }
+            .buttonStyle(.borderless)
+            .help(updateHelp(for: checker.state))
         }
+    }
+
+    @ViewBuilder
+    private func updateIcon(for state: UpdateChecker.State) -> some View {
+        switch state {
+        case .upToDate:
+            Image(systemName: "checkmark.circle")
+                .foregroundStyle(.green)
+        case .updateAvailable:
+            Image(systemName: "arrow.down.circle")
+                .foregroundStyle(Color.accentColor)
+        case .error:
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+        case .idle, .checking:
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func updateHelp(for state: UpdateChecker.State) -> String {
+        switch state {
+        case .upToDate:
+            String(localized: "Clock is up to date. Click to check again.")
+        case .updateAvailable(let version, _):
+            String(localized: "Version \(version) is available. Click to check again.")
+        case .error:
+            String(localized: "The update check failed. Click to try again.")
+        case .idle, .checking:
+            String(localized: "Check for updates")
+        }
+    }
+
+    private func updateBanner(version: String, url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                Text("Version \(version) is available")
+                Spacer(minLength: 0)
+                Text("Download")
+                    .fontWeight(.medium)
+            }
+            .font(.callout)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
     }
 
     // MARK: - Converter

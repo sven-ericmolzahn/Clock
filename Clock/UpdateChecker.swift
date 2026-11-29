@@ -65,7 +65,7 @@ final class UpdateChecker {
             let pageURL = URL(string: release.htmlURL) ?? releasesURL
 
             if Self.isNewer(release.tagName, than: currentVersion) {
-                state = .updateAvailable(latestVersion: release.tagName, url: pageURL)
+                state = .updateAvailable(latestVersion: Self.normalize(release.tagName), url: pageURL)
             } else {
                 state = .upToDate
             }

@@ -104,7 +104,7 @@ struct SprintView: View {
                         Text(dayNumber(day))
                             .font(.caption2.weight(.medium))
                     }
-                    .frame(width: 18)
+                    .frame(width: 22)
                 }
             }
 
@@ -127,7 +127,7 @@ struct SprintView: View {
 
                     ForEach(days, id: \.self) { day in
                         cell(for: clock, day: day)
-                            .frame(width: 18, height: 18)
+                            .frame(width: 22, height: 18)
                     }
                 }
             }
@@ -195,7 +195,7 @@ struct SprintView: View {
     private func weekdayLetter(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: Locale.preferredLanguages[0])
-        formatter.dateFormat = "EEEEE"
+        formatter.dateFormat = "EEEEEE" // two letters ("Mo", "Di") — single letters are ambiguous in German
         return formatter.string(from: date)
     }
 

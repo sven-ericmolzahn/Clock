@@ -26,7 +26,9 @@ struct WorldClocksSettingsTab: View {
                             }
                         )
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        // With the plain list's own inset this lines up with the
+                        // grouped forms in the other tabs (20 pt from the edge).
+                        .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                         .listRowBackground(Color.clear)
                     }
                     .onMove { source, destination in
@@ -74,31 +76,28 @@ private struct WorldClockCard: View {
 
             Divider()
 
-            Toggle(isOn: $clock.showInMenuBar) {
-                Label("Show in Menu Bar", systemImage: "menubar.rectangle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
+            // Rows use the same type and controls as the grouped forms in the other tabs.
+            Toggle("Show in Menu Bar", isOn: $clock.showInMenuBar)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
 
             if appState.sprintEnabled {
+                Divider()
                 HStack {
-                    Label("Team size", systemImage: "person.2")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("Team size")
                     Spacer()
                     Text("\(clock.teamSize)")
-                        .font(.caption.monospacedDigit())
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                         .frame(minWidth: 18, alignment: .trailing)
                     Stepper("", value: $clock.teamSize, in: 0...99)
-                        .controlSize(.mini)
                         .labelsHidden()
                 }
             }
         }
-        .padding(10)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var friendlyTimezone: String {

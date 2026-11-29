@@ -64,6 +64,5 @@ struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
     }
 }

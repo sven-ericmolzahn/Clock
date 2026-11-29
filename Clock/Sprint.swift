@@ -41,10 +41,11 @@ struct Sprint: Identifiable, Codable, Hashable {
     }
 
     static func dateRangeText(start: Date, end: Date) -> String {
-        let formatter = DateFormatter()
+        // Localized range, e.g. "Nov 23 – Dec 6" in English, "23. Nov. – 6. Dez." in German.
+        let formatter = DateIntervalFormatter()
         formatter.locale = Locale(identifier: Locale.preferredLanguages[0])
-        formatter.dateFormat = "MMM d"
-        return "\(formatter.string(from: start)) – \(formatter.string(from: end))"
+        formatter.dateTemplate = "MMMd"
+        return formatter.string(from: start, to: end)
     }
 
     /// Mon-Fri days in [startDate, endDate], at start-of-day in `calendar`.
