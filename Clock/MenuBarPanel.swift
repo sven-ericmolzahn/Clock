@@ -30,11 +30,12 @@ struct MenuBarPanel: View {
 
             Divider()
 
-            HStack {
+            HStack(spacing: 8) {
                 SettingsLink {
                     Text("Settings...")
                 }
                 Spacer()
+                updateControl
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
                 }
@@ -72,6 +73,47 @@ struct MenuBarPanel: View {
                 ForEach(appState.worldClocks) { clock in
                     WorldClockRow(clock: clock, overrideDate: converterDate)
                 }
+            }
+        }
+    }
+
+    // MARK: - Update Check
+
+    @ViewBuilder
+    private var updateControl: some View {
+        let checker = appState.updateChecker
+        switch checker.state {
+        case .idle:
+            Button("Check for updates...") {
+                checker.check()
+            }
+        case .checking:
+            HStack(spacing: 4) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Checking…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        case .upToDate:
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Up to date")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .onTapGesture { checker.reset() }
+        case .updateAvailable(let version, let url):
+            Link(destination: url) {
+                Label("Update to \(version)", systemImage: "arrow.down.circle.fill")
+            }
+        case .error:
+            Button {
+                checker.check()
+            } label: {
+                Label("Retry update check", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
             }
         }
     }

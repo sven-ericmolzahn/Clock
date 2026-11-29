@@ -68,7 +68,8 @@ final class HolidayService {
             let components = Self.dateParser.calendar.dateComponents([.year, .month, .day], from: parsed)
             guard let localDate = calendar.date(from: components) else { return nil }
             let day = calendar.startOfDay(for: localDate)
-            guard day >= lower, day <= upper else { return nil }
+            // `<` only — see the note in `Sprint.contains(_:calendar:)`.
+            guard !(day < lower), !(upper < day) else { return nil }
             return (day, holiday.localName)
         }
     }

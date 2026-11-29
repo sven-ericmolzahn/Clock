@@ -17,7 +17,10 @@ struct Sprint: Identifiable, Codable, Hashable {
 
     func contains(_ date: Date, calendar: Calendar = .current) -> Bool {
         let day = calendar.startOfDay(for: date)
-        return day >= calendar.startOfDay(for: startDate) && day <= calendar.startOfDay(for: endDate)
+        // Date comparisons use only `<`: the Xcode 27 SDK weak-links `Date.<=`/`>=`
+        // as new Foundation symbols, and some macOS builds don't export them, so
+        // calling them jumps to a null address.
+        return !(day < calendar.startOfDay(for: startDate)) && !(calendar.startOfDay(for: endDate) < day)
     }
 
     func overlaps(_ other: Sprint, calendar: Calendar = .current) -> Bool {
@@ -25,7 +28,7 @@ struct Sprint: Identifiable, Codable, Hashable {
         let aEnd = calendar.startOfDay(for: endDate)
         let bStart = calendar.startOfDay(for: other.startDate)
         let bEnd = calendar.startOfDay(for: other.endDate)
-        return aStart <= bEnd && bStart <= aEnd
+        return !(bEnd < aStart) && !(aEnd < bStart)
     }
 
     var displayTitle: String {
@@ -49,7 +52,7 @@ struct Sprint: Identifiable, Codable, Hashable {
         var days: [Date] = []
         var cursor = calendar.startOfDay(for: startDate)
         let last = calendar.startOfDay(for: endDate)
-        while cursor <= last {
+        while !(last < cursor) {
             let weekday = calendar.component(.weekday, from: cursor)
             // Sunday = 1, Saturday = 7 in Gregorian (independent of firstWeekday)
             if weekday != 1 && weekday != 7 {

@@ -49,6 +49,7 @@ final class AppState {
     var currentDate: Date = Date()
 
     let holidayService = HolidayService()
+    let updateChecker = UpdateChecker()
 
     private var timer: Timer?
     private var lastHolidayRefresh: Date = .distantPast
@@ -203,7 +204,8 @@ final class AppState {
         let windowStart = cadence.first?.startDate ?? date
         let windowEnd = cadence.last?.endDate ?? date
         let customsInWindow = customSprints.filter { sprint in
-            sprint.endDate >= windowStart && sprint.startDate <= windowEnd
+            // `<` only — see the note in `Sprint.contains(_:calendar:)`.
+            !(sprint.endDate < windowStart) && !(windowEnd < sprint.startDate)
         }
 
         return (cadence + customsInWindow).sorted { $0.startDate < $1.startDate }

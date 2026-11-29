@@ -607,6 +607,29 @@ struct ClockTests {
         #expect(result.isEmpty)  // nothing fetched yet
     }
 
+    // MARK: - UpdateChecker: version comparison
+
+    @Test func updateCheckerDetectsNewerTag() {
+        #expect(UpdateChecker.isNewer("v1.2.3", than: "1.2.2"))
+        #expect(UpdateChecker.isNewer("1.2.10", than: "1.2.9"))
+        #expect(UpdateChecker.isNewer("v2.0.0", than: "v1.9.9"))
+    }
+
+    @Test func updateCheckerSameVersionNotNewer() {
+        #expect(!UpdateChecker.isNewer("v1.2.3", than: "1.2.3"))
+        #expect(!UpdateChecker.isNewer("1.2.3", than: "v1.2.3"))
+    }
+
+    @Test func updateCheckerOlderTagNotNewer() {
+        #expect(!UpdateChecker.isNewer("v1.0.0", than: "1.2.3"))
+        #expect(!UpdateChecker.isNewer("v1.2.2", than: "v1.2.10"))
+    }
+
+    @Test func updateCheckerInitialStateIsIdle() {
+        let checker = UpdateChecker()
+        #expect(checker.state == .idle)
+    }
+
     // MARK: - Helpers
 
     private func makeDate(hour: Int, minute: Int) -> Date {
