@@ -70,9 +70,11 @@ struct MenuBarPanel: View {
             CalendarView()
 
             if !appState.worldClocks.isEmpty {
-                converterField
-
+                // One divider per section: calendar | converter + clocks | footer.
+                // The converter sits with the clocks because it drives their times.
                 Divider()
+
+                converterField
 
                 ForEach(appState.worldClocks) { clock in
                     WorldClockRow(clock: clock, overrideDate: converterDate)

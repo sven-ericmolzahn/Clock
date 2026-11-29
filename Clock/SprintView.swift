@@ -105,6 +105,7 @@ struct SprintView: View {
                             .font(.caption2.weight(.medium))
                     }
                     .frame(width: 22)
+                    .padding(.leading, weekBreakPadding(before: day, in: days))
                 }
             }
 
@@ -123,11 +124,15 @@ struct SprintView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
+                    // Let the name column take the spare width so the day columns
+                    // sit flush right instead of leaving a gap on the left.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .gridColumnAlignment(.leading)
 
                     ForEach(days, id: \.self) { day in
                         cell(for: clock, day: day)
                             .frame(width: 22, height: 18)
+                            .padding(.leading, weekBreakPadding(before: day, in: days))
                     }
                 }
             }
@@ -142,10 +147,19 @@ struct SprintView: View {
                 .foregroundStyle(.red)
                 .help(name)
         } else {
-            Text("·")
-                .font(.body)
-                .foregroundStyle(.secondary)
+            Circle()
+                .fill(.secondary.opacity(0.5))
+                .frame(width: 5, height: 5)
         }
+    }
+
+    /// Extra space before the first workday of a new week, so the week break is visible.
+    private func weekBreakPadding(before day: Date, in days: [Date]) -> CGFloat {
+        guard let index = days.firstIndex(of: day), index > 0 else { return 0 }
+        let calendar = Sprint.mondayCalendar
+        let previous = days[index - 1]
+        let sameWeek = calendar.isDate(previous, equalTo: day, toGranularity: .weekOfYear)
+        return sameWeek ? 0 : 8
     }
 
     // MARK: - Data helpers

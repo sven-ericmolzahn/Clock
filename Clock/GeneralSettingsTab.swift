@@ -34,9 +34,6 @@ struct GeneralSettingsTab: View {
                     currentDate: appState.currentDate
                 )
                 Toggle("Show seconds", isOn: $appState.showSeconds)
-            }
-
-            Section {
                 Toggle("Show world clocks before local time", isOn: $appState.worldClocksFirst)
             }
 

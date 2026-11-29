@@ -19,9 +19,11 @@ struct WorldClockRow: View {
             VStack(spacing: 2) {
                 Text(clock.flagEmoji ?? "🌐")
                     .font(.title3)
+                // Neutral colour: the panel reserves colour for today (red),
+                // holidays (orange) and converted times (accent).
                 Image(systemName: isDaytime ? "sun.max.fill" : "moon.fill")
                     .font(.caption2)
-                    .foregroundStyle(isDaytime ? .yellow : .indigo)
+                    .foregroundStyle(.secondary)
             }
             .frame(width: 30)
 
@@ -33,25 +35,31 @@ struct WorldClockRow: View {
                     if let badge = dayBadge {
                         Text(badge)
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(.blue.opacity(0.7), in: Capsule())
+                            .background(.fill.tertiary, in: Capsule())
                     }
                 }
                 Text(utcOffsetText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if !isConverting, let holiday = nextHoliday {
-                    Text("\(holidayDateText(holiday.date)) — \(holiday.localName)")
+                    let holidayText = "\(holidayDateText(holiday.date)) — \(holiday.localName)"
+                    Text(holidayText)
                         .font(.caption)
                         .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(holidayText)
                 }
             }
-            Spacer()
+            Spacer(minLength: 8)
+            // System font with fixed-width digits, matching the rest of the panel.
             Text(formattedTime)
-                .font(.system(.title2, design: .monospaced))
+                .font(.title2.monospacedDigit())
                 .foregroundStyle(isConverting ? Color.accentColor : .primary)
+                .layoutPriority(1)
         }
         .onAppear {
             appState.holidayService.fetchIfNeeded(for: clock)
@@ -106,6 +114,9 @@ struct WorldClockRow: View {
         let localOffset = TimeZone.current.secondsFromGMT(for: displayDate)
         let remoteOffset = tz.secondsFromGMT(for: displayDate)
         let diffSeconds = remoteOffset - localOffset
+        if diffSeconds == 0 {
+            return String(localized: "Same as local time")
+        }
         let hours = diffSeconds / 3600
         let remainingMinutes = abs(diffSeconds % 3600) / 60
         let offset: String

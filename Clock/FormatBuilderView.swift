@@ -17,7 +17,12 @@ struct FormatBuilderView: View {
             Text("Preview: \(fullPreview)")
                 .foregroundStyle(.secondary)
 
+            // Presets replace the whole format; the palette below appends single
+            // components. A heading and divider keep the two from looking alike.
             if !presets.isEmpty {
+                Text("Presets")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                 FlowLayout(spacing: 6) {
                     ForEach(presets, id: \.format) { preset in
                         Button {
@@ -31,6 +36,7 @@ struct FormatBuilderView: View {
                         .tint(formatString == preset.format ? .accentColor : nil)
                     }
                 }
+                Divider()
             }
 
             tokenPalette
@@ -77,8 +83,10 @@ struct FormatBuilderView: View {
 
     private func compositionPill(_ token: FormatToken) -> some View {
         HStack(spacing: 2) {
-            Text(token.preview(for: currentDate))
+            // A literal space would render as an empty pill; show a visible marker.
+            Text(token.kind == .space ? "␣" : token.preview(for: currentDate))
                 .font(.system(.callout, design: .monospaced))
+                .foregroundStyle(token.kind == .space ? .secondary : .primary)
 
             if hoveredTokenID == token.id {
                 Button {
