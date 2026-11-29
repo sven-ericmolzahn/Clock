@@ -297,7 +297,7 @@ struct ClockTests {
     @Test func holidayServiceNextHolidayReturnsStoredHoliday() {
         let service = HolidayService()
         let holiday = PublicHoliday(date: "2026-01-01", localName: "元日", name: "New Year's Day", countryCode: "JP")
-        service.nextHolidays["JP"] = holiday
+        service.store([holiday], forCountry: "JP")
 
         let clock = WorldClock(label: "Tokyo", timeZoneIdentifier: "Asia/Tokyo")
         let result = service.nextHoliday(for: clock)
@@ -605,6 +605,92 @@ struct ClockTests {
         let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31))!
         let result = service.holidays(for: clock, in: start...end)
         #expect(result.isEmpty)  // nothing fetched yet
+    }
+
+    // MARK: - HolidayService: regional holidays
+
+    /// Excerpt of the Nager.Date response for GB, November 2026 onwards.
+    private func ukHolidays() -> [PublicHoliday] {
+        [
+            PublicHoliday(date: "2026-11-30", localName: "Saint Andrew's Day", name: "Saint Andrew's Day", countryCode: "GB", global: false, counties: ["GB-SCT"]),
+            PublicHoliday(date: "2026-12-25", localName: "Christmas Day", name: "Christmas Day", countryCode: "GB", global: true, counties: nil),
+            PublicHoliday(date: "2027-01-01", localName: "New Year's Day", name: "New Year's Day", countryCode: "GB", global: false, counties: ["GB-ENG", "GB-NIR", "GB-SCT", "GB-WLS"]),
+            PublicHoliday(date: "2027-03-29", localName: "Easter Monday", name: "Easter Monday", countryCode: "GB", global: false, counties: ["GB-ENG", "GB-WLS", "GB-NIR"]),
+        ]
+    }
+
+    @Test func publicHolidayDecodesRegionalFields() throws {
+        let json = """
+        {"date":"2026-11-30","localName":"Saint Andrew's Day","name":"Saint Andrew's Day","countryCode":"GB","fixed":false,"global":false,"counties":["GB-SCT"],"launchYear":null,"types":["Public"]}
+        """.data(using: .utf8)!
+        let holiday = try JSONDecoder().decode(PublicHoliday.self, from: json)
+        #expect(holiday.global == false)
+        #expect(holiday.counties == ["GB-SCT"])
+    }
+
+    @Test func publicHolidayWithoutRegionalFieldsCountsAsNationwide() throws {
+        let json = """
+        {"date":"2026-12-25","localName":"Christmas Day","name":"Christmas Day","countryCode":"GB"}
+        """.data(using: .utf8)!
+        let holiday = try JSONDecoder().decode(PublicHoliday.self, from: json)
+        #expect(holiday.applies(toRegion: nil))
+        #expect(holiday.applies(toRegion: "GB-SCT"))
+    }
+
+    @Test func publicHolidayAppliesOnlyInItsRegions() {
+        let easterMonday = ukHolidays()[3]
+        #expect(!easterMonday.applies(toRegion: nil))
+        #expect(easterMonday.applies(toRegion: "GB-ENG"))
+        #expect(!easterMonday.applies(toRegion: "GB-SCT"))
+    }
+
+    @Test func nextHolidaySkipsRegionalHolidaysWithoutRegion() {
+        let service = HolidayService()
+        service.store(ukHolidays(), forCountry: "GB")
+        let london = WorldClock(label: "London", timeZoneIdentifier: "Europe/London")
+        #expect(service.nextHoliday(for: london)?.name == "Christmas Day")
+    }
+
+    @Test func nextHolidayIncludesHolidaysOfTheClocksRegion() {
+        let service = HolidayService()
+        service.store(ukHolidays(), forCountry: "GB")
+        let edinburgh = WorldClock(label: "Edinburgh", timeZoneIdentifier: "Europe/London", region: "GB-SCT")
+        #expect(service.nextHoliday(for: edinburgh)?.name == "Saint Andrew's Day")
+        let london = WorldClock(label: "London", timeZoneIdentifier: "Europe/London", region: "GB-ENG")
+        #expect(service.nextHoliday(for: london)?.name == "Christmas Day")
+    }
+
+    @Test func holidaysInRangeRespectRegion() {
+        let service = HolidayService()
+        service.store(ukHolidays(), forCountry: "GB")
+        let calendar = Calendar.current
+        let start = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
+        let end = calendar.date(from: DateComponents(year: 2027, month: 4, day: 30))!
+
+        let noRegion = WorldClock(label: "London", timeZoneIdentifier: "Europe/London")
+        #expect(service.holidays(for: noRegion, in: start...end).map(\.name) == ["Christmas Day"])
+
+        let england = WorldClock(label: "London", timeZoneIdentifier: "Europe/London", region: "GB-ENG")
+        #expect(service.holidays(for: england, in: start...end).map(\.name) == ["Christmas Day", "New Year's Day", "Easter Monday"])
+    }
+
+    @Test func regionsListsSubdivisionsFromHolidayData() {
+        let service = HolidayService()
+        let london = WorldClock(label: "London", timeZoneIdentifier: "Europe/London")
+        #expect(service.regions(for: london).isEmpty)
+        service.store(ukHolidays(), forCountry: "GB")
+        #expect(service.regions(for: london) == ["GB-ENG", "GB-NIR", "GB-SCT", "GB-WLS"])
+    }
+
+    @Test func worldClockRegionRoundtripsAndDefaultsToNil() throws {
+        let clock = WorldClock(label: "Edinburgh", timeZoneIdentifier: "Europe/London", region: "GB-SCT")
+        let decoded = try JSONDecoder().decode(WorldClock.self, from: try JSONEncoder().encode(clock))
+        #expect(decoded.region == "GB-SCT")
+
+        let legacy = """
+        {"id":"\(UUID().uuidString)","label":"London","timeZoneIdentifier":"Europe/London","showInMenuBar":false,"teamSize":2}
+        """.data(using: .utf8)!
+        #expect(try JSONDecoder().decode(WorldClock.self, from: legacy).region == nil)
     }
 
     // MARK: - UpdateChecker: version comparison

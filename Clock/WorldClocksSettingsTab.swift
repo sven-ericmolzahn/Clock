@@ -94,10 +94,31 @@ private struct WorldClockCard: View {
                         .labelsHidden()
                 }
             }
+
+            // Only countries with regional holidays need a region.
+            let regions = appState.holidayService.regions(for: clock)
+            if !regions.isEmpty || clock.region != nil {
+                Divider()
+                Picker("Holiday region", selection: $clock.region) {
+                    Text("Whole country").tag(String?.none)
+                    ForEach(regionChoices(regions), id: \.self) { code in
+                        Text(code).tag(String?.some(code))
+                    }
+                }
+                .pickerStyle(.menu)
+                .help("Regional public holidays only count for clocks in that region.")
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .onAppear { appState.holidayService.fetchIfNeeded(for: clock) }
+    }
+
+    /// Regions from the holiday data, plus the saved one if it is no longer listed.
+    private func regionChoices(_ regions: [String]) -> [String] {
+        guard let current = clock.region, !regions.contains(current) else { return regions }
+        return regions + [current]
     }
 
     private var friendlyTimezone: String {

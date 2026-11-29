@@ -5,12 +5,24 @@ struct PublicHoliday: Codable, Sendable {
     var localName: String
     var name: String
     var countryCode: String
+    /// False for holidays that only apply in some subdivisions (see `counties`).
+    /// Optional so older or partial responses still decode; nil counts as nationwide.
+    var global: Bool? = nil
+    /// ISO 3166-2 subdivision codes (e.g. "GB-SCT") for regional holidays.
+    var counties: [String]? = nil
+
+    /// Whether this holiday is a day off in `region` (an ISO 3166-2 code).
+    /// Without a region only nationwide holidays count.
+    func applies(toRegion region: String?) -> Bool {
+        if global != false { return true }
+        guard let region, let counties else { return false }
+        return counties.contains(region)
+    }
 }
 
 @Observable
 final class HolidayService {
-    var nextHolidays: [String: PublicHoliday] = [:]
-
+    /// Upcoming holidays per country code, in date order (observed by the views).
     private var cache: [String: [PublicHoliday]] = [:]
     private var fetchedAt: [String: Date] = [:]
     private var inFlight: Set<String> = []
@@ -39,9 +51,22 @@ final class HolidayService {
         return Self.countryCode(for: clock.timeZoneIdentifier)
     }
 
+    /// The next holiday that is a day off at the clock's location.
     func nextHoliday(for clock: WorldClock) -> PublicHoliday? {
         guard let code = resolveCountryCode(for: clock)?.uppercased() else { return nil }
-        return nextHolidays[code]
+        return cache[code]?.first { $0.applies(toRegion: clock.region) }
+    }
+
+    /// Subdivisions (ISO 3166-2 codes) that have regional holidays in the
+    /// fetched data for the clock's country, sorted. Empty if there are none.
+    func regions(for clock: WorldClock) -> [String] {
+        guard let code = resolveCountryCode(for: clock)?.uppercased(), let entries = cache[code] else { return [] }
+        return Array(Set(entries.flatMap { $0.counties ?? [] })).sorted()
+    }
+
+    /// Replaces the cached holidays for a country (used after fetching, and by tests).
+    func store(_ holidays: [PublicHoliday], forCountry code: String) {
+        cache[code.uppercased()] = holidays
     }
 
     private static let dateParser: DateFormatter = {
@@ -64,6 +89,7 @@ final class HolidayService {
         let upper = calendar.startOfDay(for: range.upperBound)
 
         return entries.compactMap { holiday -> (date: Date, name: String)? in
+            guard holiday.applies(toRegion: clock.region) else { return nil }
             guard let parsed = Self.dateParser.date(from: holiday.date) else { return nil }
             let components = Self.dateParser.calendar.dateComponents([.year, .month, .day], from: parsed)
             guard let localDate = calendar.date(from: components) else { return nil }
@@ -104,11 +130,8 @@ final class HolidayService {
 
             let decoder = JSONDecoder()
             let holidays = try decoder.decode([PublicHoliday].self, from: data)
-            cache[countryCode] = holidays
+            store(holidays, forCountry: countryCode)
             fetchedAt[countryCode] = Date()
-            if let first = holidays.first {
-                nextHolidays[countryCode] = first
-            }
         } catch {
             // Silently fail — holidays are optional info
         }

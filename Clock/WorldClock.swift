@@ -7,6 +7,9 @@ struct WorldClock: Identifiable, Codable, Hashable {
     var countryCode: String?
     var showInMenuBar: Bool
     var teamSize: Int
+    /// Optional ISO 3166-2 subdivision (e.g. "GB-ENG") so regional public
+    /// holidays are counted; nil means only nationwide holidays.
+    var region: String?
 
     var timeZone: TimeZone? {
         TimeZone(identifier: timeZoneIdentifier)
@@ -23,17 +26,18 @@ struct WorldClock: Identifiable, Codable, Hashable {
         return String(scalars.map { Character($0) })
     }
 
-    init(id: UUID = UUID(), label: String, timeZoneIdentifier: String, countryCode: String? = nil, showInMenuBar: Bool = false, teamSize: Int = 1) {
+    init(id: UUID = UUID(), label: String, timeZoneIdentifier: String, countryCode: String? = nil, showInMenuBar: Bool = false, teamSize: Int = 1, region: String? = nil) {
         self.id = id
         self.label = label
         self.timeZoneIdentifier = timeZoneIdentifier
         self.countryCode = countryCode
         self.showInMenuBar = showInMenuBar
         self.teamSize = teamSize
+        self.region = region
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, timeZoneIdentifier, countryCode, showInMenuBar, teamSize
+        case id, label, timeZoneIdentifier, countryCode, showInMenuBar, teamSize, region
     }
 
     init(from decoder: Decoder) throws {
@@ -44,5 +48,6 @@ struct WorldClock: Identifiable, Codable, Hashable {
         self.countryCode = try container.decodeIfPresent(String.self, forKey: .countryCode)
         self.showInMenuBar = try container.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? false
         self.teamSize = try container.decodeIfPresent(Int.self, forKey: .teamSize) ?? 1
+        self.region = try container.decodeIfPresent(String.self, forKey: .region)
     }
 }
