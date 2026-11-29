@@ -630,6 +630,56 @@ struct ClockTests {
         #expect(checker.state == .idle)
     }
 
+    // MARK: - FormatOptions
+
+    @MainActor @Test func formatOptionsDefaultIs24HourTime() {
+        let de = Locale(identifier: "de_DE")
+        #expect(FormatOptions.default.pattern(locale: de, calendarWeekLabel: "KW") == "HH:mm")
+    }
+
+    @MainActor @Test func formatOptionsGermanPatterns() {
+        let de = Locale(identifier: "de_DE")
+        var options = FormatOptions(date: .month, weekday: .short, calendarWeek: true, time: .hours24)
+        #expect(options.pattern(locale: de, calendarWeekLabel: "KW") == "'KW' w · EEE d. MMM HH:mm")
+
+        options = FormatOptions(date: .numeric, weekday: .off, time: .hours24, seconds: true)
+        #expect(options.pattern(locale: de, calendarWeekLabel: "KW") == "d.M. HH:mm:ss")
+
+        options = FormatOptions(date: .off, weekday: .full, time: .off)
+        #expect(options.pattern(locale: de, calendarWeekLabel: "KW") == "EEEE")
+    }
+
+    @MainActor @Test func formatOptionsEnglishTwelveHour() {
+        let en = Locale(identifier: "en_US")
+        let options = FormatOptions(date: .off, weekday: .short, time: .hours12)
+        // ICU puts a narrow no-break space (U+202F) before the AM/PM marker.
+        #expect(options.pattern(locale: en, calendarWeekLabel: "CW") == "EEE h:mm\u{202F}a")
+    }
+
+    @MainActor @Test func formatOptionsCalendarWeekAloneHasNoSeparator() {
+        let de = Locale(identifier: "de_DE")
+        let options = FormatOptions(calendarWeek: true, time: .off)
+        #expect(options.pattern(locale: de, calendarWeekLabel: "KW") == "'KW' w")
+    }
+
+    @MainActor @Test func formatOptionsEveryCombinationIsRecognized() {
+        for identifier in ["de_DE", "en_US", "fr_FR"] {
+            let locale = Locale(identifier: identifier)
+            for options in FormatOptions.allCombinations(includingSeconds: true) {
+                let pattern = options.pattern(locale: locale, calendarWeekLabel: "KW")
+                let match = FormatOptions.matching(pattern, locale: locale, calendarWeekLabel: "KW", includingSeconds: true)
+                #expect(match == options, "\(identifier): \(pattern)")
+            }
+        }
+    }
+
+    @MainActor @Test func formatOptionsCustomPatternIsNotRecognized() {
+        let de = Locale(identifier: "de_DE")
+        #expect(FormatOptions.matching("yyyy-MM-dd HH:mm", locale: de, calendarWeekLabel: "KW", includingSeconds: true) == nil)
+        // Without seconds in the options, a pattern with seconds counts as custom.
+        #expect(FormatOptions.matching("HH:mm:ss", locale: de, calendarWeekLabel: "KW", includingSeconds: false) == nil)
+    }
+
     // MARK: - Helpers
 
     private func makeDate(hour: Int, minute: Int) -> Date {
