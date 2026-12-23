@@ -13,17 +13,17 @@
 
 <p align="center">A lightweight macOS menubar app for keeping track of time across the world.</p>
 
-Clock lives in your menu bar and shows the current time just the way you like it. Click it for a month calendar with week numbers and all your world clocks at a glance, complete with country flags, day/night indicators, and upcoming public holidays. Teams spread across countries can turn on sprint planning to see who is available when.
+Clock lives in your menu bar and shows the current time just the way you like it. Click it to see your world clocks next to a calendar, then zoom from the month to a single day to find out who is working, asleep or off. Teams spread across countries can turn on sprint planning to see how many person-days they really have.
 
 ## Screenshots
 
-| Menu Bar Panel | Sprint Planning |
-|:-:|:-:|
-| <img src="screenshots/menubar-panel.png" width="346" alt="Menu bar panel with calendar, time converter, and world clocks with flags and holidays"> | <img src="screenshots/menubar-sprint.png" width="446" alt="Sprint tab showing team availability and capacity across offices"> |
-
-| Settings — General | Settings — World Clocks | Settings — Sprint |
+| Month | Sprint | Day |
 |:-:|:-:|:-:|
-| <img src="screenshots/settings-general.png" width="298" alt="General settings: choose date, weekday, calendar week, and time for the menu bar"> | <img src="screenshots/settings-world-clocks.png" width="298" alt="World clocks settings with cards and map picker"> | <img src="screenshots/settings-sprint.png" width="298" alt="Sprint settings with cadence and custom sprints"> |
+| <img src="screenshots/panel-month.png" width="290" alt="Month view: calendar with sprints as bands, person-days next to them, and world clocks below"> | <img src="screenshots/panel-sprint.png" width="290" alt="Sprint view: one row per team with days off, and how many people are present each day"> | <img src="screenshots/panel-day.png" width="290" alt="Day view: working hours, waking hours and night in every place, with shared working hours"> |
+
+| Settings: Menu Bar | Settings: World Clocks |
+|:-:|:-:|
+| <img src="screenshots/settings-menu-bar.png" width="400" alt="Menu bar settings with a live preview and format choices shown as examples"> | <img src="screenshots/settings-world-clocks.png" width="400" alt="World clocks settings with a list of places and a map to add more"> |
 
 ## Features
 
@@ -32,23 +32,28 @@ Clock lives in your menu bar and shows the current time just the way you like it
 - **Custom format** — build your own pattern from components if the options aren't enough
 - **World clocks in the menu bar** — show selected clocks next to your local time, before or after it
 
-### Panel
-- **Month calendar** with calendar weeks and today highlighted
-- **World clocks** with country flags, day/night indicator, offset to local time, and a tomorrow/yesterday badge
-- **Public holidays** — the next public holiday for each clock's country, fetched from the Nager.Date API
-- **Quick time converter** — type a time (e.g. "15:00") and instantly see it in every configured timezone
-- **Update check** — one click tells you whether a newer release is available
+### Panel: three views of the same time
+- **Month** — a calendar with calendar weeks and days off, and your world clocks below it; dark tiles mean it's night there
+- **Sprint** *(optional)* — a timeline of the sprint's workdays with one row per team
+- **Day** — a timeline of 24 hours that shows when each place works, is awake or sleeps, and when working hours overlap; drag the line or type a time (e.g. "15:00") to convert it everywhere
+- **Jump between them** — double-click a day, or click a sprint's number or a date in the sprint; the selected day stays the same
+- **Copy a time** — click any world clock's time to copy it
+- **Public holidays** — for each clock's country and region, from the Nager.Date API
+- **Update notice** — a banner appears when a new version is available, with release notes in your language
 
-### Sprint planning (optional)
-- **Team availability** — a grid of workdays per office for the current sprint, with public holidays marked
-- **Capacity** — available person-days based on each office's team size
-- **Cadence and custom sprints** — set a regular sprint length or add irregular sprints like a Christmas sprint
+### Sprint planning
+- **Person-days at a glance** — next to every sprint in the calendar, with the days lost to holidays
+- **Set up in the panel** — length, start and team sizes, right where you see the effect
+- **Custom sprints** — drag across days in the calendar, e.g. for a Christmas sprint
+- **Bridge days** — click a day in the sprint view to mark a team as off, or as working despite a holiday
 
 ### Settings
-- **Add cities** by clicking an interactive map or searching by name
+- **In the same style as the panel** — General, Menu Bar and World Clocks, with a live preview of your menu bar
+- **Add places** by clicking an interactive map or searching by name
 - **Drag to reorder** and **rename** clocks inline
 - **Holiday region** per clock (e.g. Scotland or Bavaria), so regional public holidays only count where they apply
-- **Launch at login**
+- **Automatic updates** — install in the background, get notified, or don't check
+- **Launch at login** — Clock asks once on first launch
 - **Localized** in English, German, French, Spanish, and Italian
 
 ## Installation
@@ -86,17 +91,26 @@ xcodebuild -project Clock.xcodeproj -scheme Clock -destination 'platform=macOS' 
 
 Clock is a SwiftUI menubar-only app (`LSUIElement = YES`) with no dock icon or main window.
 
-- **AppState** — `@Observable` singleton managing settings, world clocks, sprint settings, a 1-second timer, the holiday service, and the update checker
-- **MenuBarPanel** — the popover shown when clicking the menubar icon: Clocks tab (calendar, time converter, world clocks), optional Sprint tab, and the settings/update/quit footer
-- **WorldClock** — `Codable` model storing label, timezone identifier, country code, menu bar visibility, and team size
+- **AppState** — `@Observable` singleton managing settings, world clocks, sprints and capacity, a 1-second timer, the holiday service, and the updater
+- **MenuBarPanel** — the popover shown when clicking the menubar icon; switches between `MonthView`, `SprintView` and `DayView`, which share one `PanelModel` (selected day, month and time)
+- **SprintBox** — capacity and setup of the selected sprint, below month and sprint view
+- **DayTimeline** — working hours, phases of the day and overlaps across time zones, without any UI
+- **WorldClock** — `Codable` model storing label, timezone identifier, country code, menu bar visibility, team size, holiday region, and manually changed days off
 - **Sprint** — `Codable` model for a sprint window; AppState resolves the current sprint from the cadence and custom sprints
-- **HolidayService** — fetches upcoming public holidays per country from the Nager.Date API, with a timezone-to-country fallback via the system zone.tab file
+- **HolidayService** — fetches public holidays per country and year from the Nager.Date API, with a timezone-to-country fallback via the system zone.tab file
 - **FormatOptions** — turns the simple format options into a localized ICU pattern and recognizes existing patterns; `FormatBuilderView` remains for custom formats
-- **UpdateChecker** — compares the app version with the latest GitHub release
+- **AppUpdater** — wraps [Sparkle](https://sparkle-project.org) for update checks, signature verification, installation and relaunch; the release workflow publishes the signed feed (`appcast.xml`) with each release
+- **LaunchAtLogin** — login item via `SMAppService` and the one-time question for new users
 - **MapTimeZonePicker** — interactive MapKit map with floating overlay cards for adding clocks by click or search
-- **Settings** — tabbed window with General (menu bar and world clock formats, launch at login), World Clocks (card-based list with inline editing, reorder, menu bar toggle, team size), and Sprint (cadence and custom sprints)
+- **SettingsView** — settings window with `GeneralSettings` (sprint planning, launch at login, updates), `MenuBarSettings` (formats with preview) and `WorldClocksSettings` (places and map), built from the boxes and rows in `SettingsComponents`
+- **Theme** — colours and controls shared by panel and settings
 
 Settings, world clocks, and sprints are persisted via UserDefaults. Formats are stored as ICU date patterns.
+
+## Releasing
+
+1. Write release notes in `release-notes/vX.Y.Z.md`, plus translations as `vX.Y.Z.de.md` and so on. They appear in the update window and on the GitHub release. Without them, the commit titles are used.
+2. Push `main`, then push a tag `vX.Y.Z`. GitHub Actions builds, signs and notarizes the app, publishes the release with its signed update feed, and updates the Homebrew tap.
 
 ## Contributing
 
