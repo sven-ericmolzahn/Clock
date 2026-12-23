@@ -12,8 +12,7 @@ env:
 
 jobs:
   test:
-    # The arm64 runners (macos-26) are short on capacity; the app is universal either way.
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 30
 
     steps:
