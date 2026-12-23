@@ -20,10 +20,31 @@ struct PublicHoliday: Codable, Sendable {
     }
 }
 
+/// Calendar days as "yyyy-MM-dd", the format of the holiday API. Comparing and
+/// looking up days as strings avoids time zone and daylight saving surprises.
+enum DayKey {
+    static func string(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    static func year(of date: Date) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar.component(.year, from: date)
+    }
+}
+
+/// Public holidays per country, loaded one calendar year at a time. Whole years
+/// matter: a sprint's capacity must not change once one of its holidays is over.
 @Observable
 final class HolidayService {
-    /// Upcoming holidays per country code, in date order (observed by the views).
-    private var cache: [String: [PublicHoliday]] = [:]
+    /// country code → year → holidays in date order (observed by the views)
+    private var cache: [String: [Int: [PublicHoliday]]] = [:]
+    /// country code → `DayKey` → holidays
+    private var byDay: [String: [String: [PublicHoliday]]] = [:]
     private var fetchedAt: [String: Date] = [:]
     private var inFlight: Set<String> = []
     private static let staleInterval: TimeInterval = 24 * 60 * 60
@@ -51,90 +72,64 @@ final class HolidayService {
         return Self.countryCode(for: clock.timeZoneIdentifier)
     }
 
-    /// The next holiday that is a day off at the clock's location.
-    func nextHoliday(for clock: WorldClock) -> PublicHoliday? {
+    /// The next holiday (today included) that is a day off at the clock's location.
+    func nextHoliday(for clock: WorldClock, on date: Date = Date()) -> PublicHoliday? {
+        let today = DayKey.string(for: date)
+        return entries(for: clock).first { !($0.date < today) && $0.applies(toRegion: clock.region) }
+    }
+
+    /// The holiday that makes `date` a day off at the clock's location, if any.
+    func holiday(for clock: WorldClock, on date: Date) -> PublicHoliday? {
         guard let code = resolveCountryCode(for: clock)?.uppercased() else { return nil }
-        return cache[code]?.first { $0.applies(toRegion: clock.region) }
+        return byDay[code]?[DayKey.string(for: date)]?.first { $0.applies(toRegion: clock.region) }
     }
 
     /// Subdivisions (ISO 3166-2 codes) that have regional holidays in the
     /// fetched data for the clock's country, sorted. Empty if there are none.
     func regions(for clock: WorldClock) -> [String] {
-        guard let code = resolveCountryCode(for: clock)?.uppercased(), let entries = cache[code] else { return [] }
-        return Array(Set(entries.flatMap { $0.counties ?? [] })).sorted()
+        Array(Set(entries(for: clock).flatMap { $0.counties ?? [] })).sorted()
     }
 
-    /// Replaces the cached holidays for a country (used after fetching, and by tests).
+    private func entries(for clock: WorldClock) -> [PublicHoliday] {
+        guard let code = resolveCountryCode(for: clock)?.uppercased(), let years = cache[code] else { return [] }
+        return years.keys.sorted().flatMap { years[$0] ?? [] }
+    }
+
+    /// Replaces the cached holidays of every year in `holidays` (used after
+    /// fetching, and by tests).
     func store(_ holidays: [PublicHoliday], forCountry code: String) {
-        cache[code.uppercased()] = holidays
-    }
-
-    private static let dateParser: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        return f
-    }()
-
-    /// Holidays for `clock`'s country whose date falls in `range` (inclusive).
-    /// Returns dates as start-of-day in the local calendar so they compare against
-    /// other start-of-day dates from `Sprint.workdays`.
-    func holidays(for clock: WorldClock, in range: ClosedRange<Date>) -> [(date: Date, name: String)] {
-        guard let code = resolveCountryCode(for: clock)?.uppercased(),
-              let entries = cache[code] else { return [] }
-
-        let calendar = Calendar.current
-        let lower = calendar.startOfDay(for: range.lowerBound)
-        let upper = calendar.startOfDay(for: range.upperBound)
-
-        return entries.compactMap { holiday -> (date: Date, name: String)? in
-            guard holiday.applies(toRegion: clock.region) else { return nil }
-            guard let parsed = Self.dateParser.date(from: holiday.date) else { return nil }
-            let components = Self.dateParser.calendar.dateComponents([.year, .month, .day], from: parsed)
-            guard let localDate = calendar.date(from: components) else { return nil }
-            let day = calendar.startOfDay(for: localDate)
-            // `<` only — see the note in `Sprint.contains(_:calendar:)`.
-            guard !(day < lower), !(upper < day) else { return nil }
-            return (day, holiday.localName)
+        let code = code.uppercased()
+        for (year, entries) in Dictionary(grouping: holidays, by: { Int($0.date.prefix(4)) ?? 0 }) {
+            cache[code, default: [:]][year] = entries.sorted { $0.date < $1.date }
         }
+        byDay[code] = Dictionary(grouping: (cache[code] ?? [:]).values.flatMap { $0 }, by: \.date)
     }
 
-    func fetchIfNeeded(for clock: WorldClock) {
+    /// Loads this year and the next one, plus the years `dates` fall in.
+    func fetchIfNeeded(for clock: WorldClock, showing dates: [Date] = []) {
         guard let code = resolveCountryCode(for: clock)?.uppercased(), !code.isEmpty else { return }
-        guard !inFlight.contains(code) else { return }
-
-        let lastFetch = fetchedAt[code] ?? .distantPast
-        guard Date().timeIntervalSince(lastFetch) > Self.staleInterval else { return }
-
-        inFlight.insert(code)
-
-        Task {
-            await fetch(countryCode: code)
+        let thisYear = DayKey.year(of: Date())
+        for year in Set([thisYear, thisYear + 1] + dates.map { DayKey.year(of: $0) }) {
+            let request = "\(code)/\(year)"
+            guard !inFlight.contains(request),
+                  Date().timeIntervalSince(fetchedAt[request] ?? .distantPast) > Self.staleInterval else { continue }
+            inFlight.insert(request)
+            Task {
+                await fetch(countryCode: code, year: year)
+                inFlight.remove(request)
+            }
         }
     }
 
-    private func fetch(countryCode: String) async {
-        guard let url = URL(string: "https://date.nager.at/api/v3/NextPublicHolidays/\(countryCode)") else {
-            inFlight.remove(countryCode)
-            return
-        }
-
+    private func fetch(countryCode: String, year: Int) async {
+        guard let url = URL(string: "https://date.nager.at/api/v3/PublicHolidays/\(year)/\(countryCode)") else { return }
         do {
             let (data, response) = try await URLSession.shared.data(from: url)
-
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                inFlight.remove(countryCode)
-                return
-            }
-
-            let decoder = JSONDecoder()
-            let holidays = try decoder.decode([PublicHoliday].self, from: data)
-            store(holidays, forCountry: countryCode)
-            fetchedAt[countryCode] = Date()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
+            store(try JSONDecoder().decode([PublicHoliday].self, from: data), forCountry: countryCode)
+            fetchedAt["\(countryCode)/\(year)"] = Date()
         } catch {
-            // Silently fail — holidays are optional info
+            // Silently fail — holidays are optional info; retried with the hourly refresh.
         }
-        inFlight.remove(countryCode)
     }
 }

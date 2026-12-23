@@ -1,5 +1,7 @@
+import AppKit
 import Testing
 import Foundation
+import SwiftUI
 @testable import Clock
 
 struct ClockTests {
@@ -49,9 +51,31 @@ struct ClockTests {
         state.addWorldClock(label: "Tokyo", timeZoneIdentifier: "Asia/Tokyo")
         #expect(state.worldClocks.count == 2)
 
-        state.removeWorldClocks(at: IndexSet(integer: 0))
+        state.removeWorldClock(state.worldClocks[0].id)
         #expect(state.worldClocks.count == 1)
         #expect(state.worldClocks[0].label == "Tokyo")
+    }
+
+    /// A row can outlive its clock for a moment; its binding must stay usable.
+    @Test func clockBindingSurvivesDeletionAndReordering() {
+        let state = AppState(defaults: freshDefaults())
+        state.addWorldClock(label: "London", timeZoneIdentifier: "Europe/London")
+        state.addWorldClock(label: "Tokyo", timeZoneIdentifier: "Asia/Tokyo")
+        let london = state.binding(for: state.worldClocks[0])
+        let tokyo = state.binding(for: state.worldClocks[1])
+
+        state.moveWorldClocks(from: IndexSet(integer: 1), to: 0)
+        tokyo.wrappedValue.label = "Tōkyō"
+        #expect(state.worldClocks.map(\.label) == ["Tōkyō", "London"])
+
+        state.removeWorldClock(london.wrappedValue.id)
+        #expect(london.wrappedValue.label == "London")
+        london.wrappedValue.label = "Gone"
+        #expect(state.worldClocks.map(\.label) == ["Tōkyō"])
+
+        state.removeWorldClock(tokyo.wrappedValue.id)
+        #expect(state.worldClocks.isEmpty)
+        #expect(tokyo.wrappedValue.timeZoneIdentifier == "Asia/Tokyo")
     }
 
     @Test func appStateMoveClocks() {
@@ -300,7 +324,7 @@ struct ClockTests {
         service.store([holiday], forCountry: "JP")
 
         let clock = WorldClock(label: "Tokyo", timeZoneIdentifier: "Asia/Tokyo")
-        let result = service.nextHoliday(for: clock)
+        let result = service.nextHoliday(for: clock, on: day(2025, 12, 30))
         #expect(result?.name == "New Year's Day")
         #expect(result?.localName == "元日")
     }
@@ -496,10 +520,9 @@ struct ClockTests {
         let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))! // Monday
         state.sprintCadenceStart = start
         state.sprintCadenceLengthWeeks = 2
-        state.sprintAutoRoll = true
 
         let date = calendar.date(from: DateComponents(year: 2026, month: 1, day: 12))!
-        let sprint = state.currentSprint(at: date)
+        let sprint = state.sprint(at: date)
         #expect(sprint.contains(date, calendar: calendar))
         #expect(sprint.isCustom == false)
     }
@@ -510,26 +533,12 @@ struct ClockTests {
         let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))!
         state.sprintCadenceStart = start
         state.sprintCadenceLengthWeeks = 2
-        state.sprintAutoRoll = true
 
         // 5 weeks past start → second iteration after the base (Feb 2 - Feb 15)
         let date = calendar.date(from: DateComponents(year: 2026, month: 2, day: 9))!
-        let sprint = state.currentSprint(at: date)
+        let sprint = state.sprint(at: date)
         let expectedStart = calendar.date(from: DateComponents(year: 2026, month: 2, day: 2))!
         #expect(calendar.startOfDay(for: sprint.startDate) == calendar.startOfDay(for: expectedStart))
-    }
-
-    @Test func sprintCadenceAutoRollOff() {
-        let state = AppState(defaults: freshDefaults())
-        let calendar = Sprint.mondayCalendar
-        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5))!
-        state.sprintCadenceStart = start
-        state.sprintCadenceLengthWeeks = 2
-        state.sprintAutoRoll = false
-
-        let date = calendar.date(from: DateComponents(year: 2026, month: 6, day: 1))!
-        let sprint = state.currentSprint(at: date)
-        #expect(calendar.startOfDay(for: sprint.startDate) == calendar.startOfDay(for: start))
     }
 
     @Test func sprintCustomOverridesCadence() {
@@ -545,66 +554,223 @@ struct ClockTests {
         state.customSprints = [custom]
 
         let inside = calendar.date(from: DateComponents(year: 2026, month: 12, day: 28))!
-        let resolved = state.currentSprint(at: inside)
+        let resolved = state.sprint(at: inside)
         #expect(resolved.isCustom)
         #expect(resolved.name == "Christmas")
     }
 
+    private func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        Sprint.mondayCalendar.date(from: DateComponents(year: year, month: month, day: day))!
+    }
+
+    /// Two-week sprints from Mon Dec 21, 2026, with teams in London (4) and Tokyo (2).
+    private func sprintState() -> AppState {
+        let state = AppState(defaults: freshDefaults())
+        state.sprintCadenceStart = day(2026, 12, 21)
+        state.sprintCadenceLengthWeeks = 2
+        state.worldClocks = [
+            WorldClock(label: "London", timeZoneIdentifier: "Europe/London", teamSize: 4),
+            WorldClock(label: "Tokyo", timeZoneIdentifier: "Asia/Tokyo", teamSize: 2),
+            WorldClock(label: "Lisbon", timeZoneIdentifier: "Europe/Lisbon", teamSize: 0),
+        ]
+        state.holidayService.store([
+            PublicHoliday(date: "2026-12-25", localName: "Christmas Day", name: "Christmas Day", countryCode: "GB"),
+            PublicHoliday(date: "2027-01-01", localName: "New Year's Day", name: "New Year's Day", countryCode: "GB"),
+        ], forCountry: "GB")
+        state.holidayService.store([
+            PublicHoliday(date: "2027-01-01", localName: "元日", name: "New Year's Day", countryCode: "JP"),
+        ], forCountry: "JP")
+        return state
+    }
+
+    @Test func sprintBeforeCadenceStartIsFound() {
+        let sprint = sprintState().sprint(at: day(2026, 12, 20))
+        #expect(sprint.startDate == day(2026, 12, 7))
+        #expect(sprint.endDate == day(2026, 12, 20))
+    }
+
     @Test func sprintNavigationStepsForwardAndBack() {
-        let state = AppState(defaults: freshDefaults())
-        let calendar = Sprint.mondayCalendar
-        let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 2))!
-        state.sprintCadenceStart = start
-        state.sprintCadenceLengthWeeks = 2
-        state.sprintAutoRoll = true
-
-        let today = calendar.date(from: DateComponents(year: 2026, month: 3, day: 9))!
-        let current = state.sprint(offsetFromCurrent: 0, reference: today)
-        let next = state.sprint(offsetFromCurrent: 1, reference: today)
-        let prev = state.sprint(offsetFromCurrent: -1, reference: today)
-
-        #expect(next.startDate > current.startDate)
-        #expect(prev.startDate < current.startDate)
+        let state = sprintState()
+        let current = state.sprint(at: day(2026, 12, 23))
+        #expect(state.sprint(after: current, forward: true).startDate == day(2027, 1, 4))
+        #expect(state.sprint(after: current, forward: false).startDate == day(2026, 12, 7))
     }
 
-    @Test func sprintNavigationIncludesCustomSprintsInSequence() {
-        let state = AppState(defaults: freshDefaults())
-        let calendar = Sprint.mondayCalendar
-        let cadenceStart = calendar.date(from: DateComponents(year: 2026, month: 11, day: 2))!
-        state.sprintCadenceStart = cadenceStart
-        state.sprintCadenceLengthWeeks = 2
-        state.sprintAutoRoll = true
+    @Test func customSprintCutsRegularSprintsShort() {
+        let state = sprintState()
+        state.addCustomSprint(name: "Kickoff", from: day(2027, 1, 6), to: day(2027, 1, 8))
 
-        let customStart = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18))!
-        let customEnd = calendar.date(from: DateComponents(year: 2027, month: 1, day: 5))!
-        state.customSprints = [Sprint(name: "Christmas", startDate: customStart, endDate: customEnd, isCustom: true)]
+        // Every day belongs to exactly one sprint: before, custom, after.
+        let before = state.sprint(at: day(2027, 1, 4))
+        #expect(before.startDate == day(2027, 1, 4))
+        #expect(before.endDate == day(2027, 1, 5))
+        #expect(state.sprint(at: day(2027, 1, 7)).name == "Kickoff")
+        let after = state.sprint(at: day(2027, 1, 12))
+        #expect(after.startDate == day(2027, 1, 9))
+        #expect(after.endDate == day(2027, 1, 17))
 
-        // Navigate from a December date — eventually we should hit the custom sprint
-        let nov = calendar.date(from: DateComponents(year: 2026, month: 11, day: 16))!
-        var found = false
-        for offset in 0...10 {
-            let s = state.sprint(offsetFromCurrent: offset, reference: nov)
-            if s.isCustom && s.name == "Christmas" {
-                found = true
-                break
-            }
-        }
-        #expect(found)
+        #expect(state.sprint(after: before, forward: true).isCustom)
     }
 
-    // MARK: - HolidayService: holidays(in:)
+    @Test func navigationSkipsLeftoverWeekends() {
+        let state = sprintState()
+        // Leaves only Sat/Sun Jan 16–17 of the regular sprint.
+        let custom = state.addCustomSprint(from: day(2027, 1, 4), to: day(2027, 1, 15))
+        #expect(state.sprint(after: custom, forward: true).startDate == day(2027, 1, 18))
+    }
 
-    @Test func holidayServiceHolidaysInRangeFiltersCorrectly() {
-        let service = HolidayService()
-        // Inject cache via known fixture (we cannot fetch in tests).
-        // Use a real clock with country code DE; populate via reflection isn't available, so test the
-        // empty-cache path instead.
-        let clock = WorldClock(label: "Munich", timeZoneIdentifier: "Europe/Berlin", countryCode: "DE")
+    @Test func newCustomSprintReplacesOverlappingOnes() {
+        let state = sprintState()
+        state.addCustomSprint(name: "A", from: day(2027, 1, 4), to: day(2027, 1, 8))
+        state.addCustomSprint(name: "B", from: day(2027, 1, 11), to: day(2027, 1, 15))
+        #expect(state.customSprints(overlapping: day(2027, 1, 8), day(2027, 1, 9)).map(\.name) == ["A"])
+        state.addCustomSprint(name: "  C ", from: day(2027, 1, 7), to: day(2027, 1, 9))
+        #expect(state.customSprints.map(\.name) == ["C", "B"])
+    }
+
+    @Test func changingLengthKeepsTheSprintsStart() {
+        let state = sprintState()
+        state.setSprintLength(weeks: 3, keepingStartAt: day(2027, 1, 13)) // sprint from Jan 4
+        let sprint = state.sprint(at: day(2027, 1, 13))
+        #expect(sprint.startDate == day(2027, 1, 4))
+        #expect(sprint.endDate == day(2027, 1, 24))
+    }
+
+    // MARK: - AppState: capacity and days off
+
+    @Test func capacityCountsHolidaysPerTeam() {
+        let state = sprintState()
+        let capacity = state.capacity(of: state.sprint(at: day(2026, 12, 23)))
+        #expect(capacity.days.count == 10)
+        #expect(capacity.total == 60)
+        #expect(capacity.lost == 4 + 6) // Dec 25: London; Jan 1: both
+        #expect(capacity.available == 50)
+        #expect(capacity.present(on: day(2026, 12, 25)) == 2)
+        #expect(capacity.present(on: day(2027, 1, 1)) == 0)
+        #expect(capacity.present(on: day(2026, 12, 28)) == 6)
+    }
+
+    @Test func toggledDaysOffChangeCapacityAndPersist() {
+        let defaults = freshDefaults()
+        let state = AppState(defaults: defaults)
+        state.sprintCadenceStart = day(2026, 12, 21)
+        state.worldClocks = [WorldClock(label: "London", timeZoneIdentifier: "Europe/London", teamSize: 4)]
+        state.holidayService.store([
+            PublicHoliday(date: "2026-12-25", localName: "Christmas Day", name: "Christmas Day", countryCode: "GB"),
+        ], forCountry: "GB")
+        let sprint = state.sprint(at: day(2026, 12, 23))
+        func london() -> WorldClock { state.worldClocks[0] }
+
+        // A bridge day, and working on the holiday
+        state.toggleDayOff(for: london(), on: day(2026, 12, 24))
+        #expect(state.dayOffReason(for: london(), on: day(2026, 12, 24)) != nil)
+        #expect(state.capacity(of: sprint).lost == 8)
+        state.toggleDayOff(for: london(), on: day(2026, 12, 25))
+        #expect(state.dayOffReason(for: london(), on: day(2026, 12, 25)) == nil)
+        #expect(state.capacity(of: sprint).lost == 4)
+
+        let restored = AppState(defaults: defaults).worldClocks[0]
+        #expect(restored.dayOverrides == ["2026-12-24": true, "2026-12-25": false])
+
+        // Toggling back leaves nothing behind
+        state.toggleDayOff(for: london(), on: day(2026, 12, 24))
+        state.toggleDayOff(for: london(), on: day(2026, 12, 25))
+        #expect(london().dayOverrides.isEmpty)
+        #expect(state.dayOffReason(for: london(), on: day(2026, 12, 25)) == "Christmas Day")
+    }
+
+    @Test func teamSizeStaysInRange() {
+        let state = sprintState()
+        state.setTeamSize(-1, for: state.worldClocks[0])
+        #expect(state.worldClocks[0].teamSize == 0)
+        #expect(state.teams.map(\.label) == ["Tokyo"])
+        state.setTeamSize(150, for: state.worldClocks[0])
+        #expect(state.worldClocks[0].teamSize == 99)
+    }
+
+    // MARK: - PanelModel
+
+    @Test func panelShowsSixWeeksFromMonday() {
+        let panel = PanelModel(today: day(2026, 12, 23))
+        #expect(panel.weeks.count == 6)
+        #expect(panel.weeks[0].first == day(2026, 11, 30))
+        #expect(panel.weeks[5].last == day(2027, 1, 10))
+    }
+
+    @Test func panelStepsByMode() {
+        let state = sprintState()
+        let panel = PanelModel(today: day(2026, 12, 23))
+
+        panel.step(forward: true, mode: .month, state: state)
+        #expect(panel.displayedMonth == day(2027, 1, 1))
+        #expect(panel.selectedDay == day(2026, 12, 23)) // browsing doesn't change the selection
+
+        panel.step(forward: true, mode: .sprint, state: state)
+        #expect(panel.selectedDay == day(2027, 1, 4))
+        panel.step(forward: false, mode: .day, state: state)
+        #expect(panel.selectedDay == day(2027, 1, 3))
+
+        panel.goToToday(day(2026, 12, 23))
+        #expect(panel.displayedMonth == day(2026, 12, 1))
+    }
+
+    @Test func panelTimeFollowsNowUntilOneIsChosen() {
         let calendar = Calendar.current
-        let start = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1))!
-        let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31))!
-        let result = service.holidays(for: clock, in: start...end)
-        #expect(result.isEmpty)  // nothing fetched yet
+        let now = calendar.date(bySettingHour: 12, minute: 4, second: 30, of: day(2026, 12, 23))!
+        let panel = PanelModel(today: day(2026, 12, 23))
+        #expect(panel.moment(now: now) == now)
+
+        panel.timeInput = "15:30"
+        #expect(panel.minute == 15 * 60 + 30)
+        panel.timeInput = "abc"
+        #expect(panel.minute == nil)
+
+        panel.select(day(2026, 12, 25))
+        #expect(panel.moment(now: now) == calendar.date(bySettingHour: 12, minute: 4, second: 0, of: day(2026, 12, 25)))
+    }
+
+    @Test func panelModePersists() {
+        let defaults = freshDefaults()
+        let state = AppState(defaults: defaults)
+        #expect(state.panelMode == .month)
+        state.panelMode = .day
+        #expect(AppState(defaults: defaults).panelMode == .day)
+    }
+
+    // MARK: - DayTimeline
+
+    @Test func timelineSegmentsCoverTheDay() {
+        for offset in [0, -360, 480, 330, 765] {
+            let segments = DayTimeline.segments(offset: offset)
+            #expect(segments.first?.start == 0)
+            #expect(segments.last?.end == 1440)
+            #expect(zip(segments, segments.dropFirst()).allSatisfy { $0.end == $1.start })
+            let work = segments.filter { $0.phase == .work }.reduce(0) { $0 + $1.end - $1.start }
+            #expect(work == 8 * 60)
+        }
+        // Delhi (+4:30 from Berlin) starts work at 4:30 here
+        #expect(DayTimeline.segments(offset: 270).first { $0.phase == .work }?.start == 270)
+    }
+
+    @Test func sharedWorkHoursFindsOverlaps() {
+        let berlin = DayTimeline.Place(name: "Berlin", offset: 0)
+        let london = DayTimeline.Place(name: "London", offset: -60)
+        let newYork = DayTimeline.Place(name: "New York", offset: -360)
+        let tokyo = DayTimeline.Place(name: "Tokyo", offset: 480)
+
+        #expect(DayTimeline.sharedWorkHours([berlin, tokyo]).isEmpty)
+        #expect(DayTimeline.sharedWorkHours([berlin, newYork, tokyo]) == [.init(names: ["Berlin", "New York"], start: 900, end: 1020)])
+
+        let three = DayTimeline.sharedWorkHours([berlin, london, newYork])
+        #expect(three.first == .init(names: ["Berlin", "London", "New York"], start: 900, end: 1020))
+        // Smaller groups count the whole time they share, not only the part without the others.
+        #expect(three.contains(.init(names: ["London", "New York"], start: 900, end: 1080)))
+    }
+
+    @Test func sharedWorkHoursContinuePastMidnight() {
+        // Two places that work from 20:00 to 4:00 local time
+        let places = [DayTimeline.Place(name: "A", offset: -660), DayTimeline.Place(name: "B", offset: -660)]
+        #expect(DayTimeline.sharedWorkHours(places) == [.init(names: ["A", "B"], start: 1200, end: 1680)])
     }
 
     // MARK: - HolidayService: regional holidays
@@ -648,30 +814,43 @@ struct ClockTests {
         let service = HolidayService()
         service.store(ukHolidays(), forCountry: "GB")
         let london = WorldClock(label: "London", timeZoneIdentifier: "Europe/London")
-        #expect(service.nextHoliday(for: london)?.name == "Christmas Day")
+        #expect(service.nextHoliday(for: london, on: day(2026, 11, 15))?.name == "Christmas Day")
     }
 
     @Test func nextHolidayIncludesHolidaysOfTheClocksRegion() {
         let service = HolidayService()
         service.store(ukHolidays(), forCountry: "GB")
         let edinburgh = WorldClock(label: "Edinburgh", timeZoneIdentifier: "Europe/London", region: "GB-SCT")
-        #expect(service.nextHoliday(for: edinburgh)?.name == "Saint Andrew's Day")
+        #expect(service.nextHoliday(for: edinburgh, on: day(2026, 11, 15))?.name == "Saint Andrew's Day")
         let london = WorldClock(label: "London", timeZoneIdentifier: "Europe/London", region: "GB-ENG")
-        #expect(service.nextHoliday(for: london)?.name == "Christmas Day")
+        #expect(service.nextHoliday(for: london, on: day(2026, 11, 15))?.name == "Christmas Day")
     }
 
-    @Test func holidaysInRangeRespectRegion() {
+    @Test func holidayOnDayRespectsRegion() {
         let service = HolidayService()
         service.store(ukHolidays(), forCountry: "GB")
-        let calendar = Calendar.current
-        let start = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
-        let end = calendar.date(from: DateComponents(year: 2027, month: 4, day: 30))!
-
         let noRegion = WorldClock(label: "London", timeZoneIdentifier: "Europe/London")
-        #expect(service.holidays(for: noRegion, in: start...end).map(\.name) == ["Christmas Day"])
-
         let england = WorldClock(label: "London", timeZoneIdentifier: "Europe/London", region: "GB-ENG")
-        #expect(service.holidays(for: england, in: start...end).map(\.name) == ["Christmas Day", "New Year's Day", "Easter Monday"])
+
+        #expect(service.holiday(for: noRegion, on: day(2026, 12, 25))?.name == "Christmas Day")
+        #expect(service.holiday(for: noRegion, on: day(2027, 3, 29)) == nil)
+        #expect(service.holiday(for: england, on: day(2027, 3, 29))?.name == "Easter Monday")
+        #expect(service.holiday(for: england, on: day(2026, 12, 24)) == nil)
+    }
+
+    @Test func storingAnotherYearKeepsTheFirst() {
+        let service = HolidayService()
+        let clock = WorldClock(label: "London", timeZoneIdentifier: "Europe/London")
+        func christmas(_ year: Int) -> PublicHoliday {
+            PublicHoliday(date: "\(year)-12-25", localName: "Christmas Day", name: "Christmas Day", countryCode: "GB")
+        }
+        service.store([christmas(2027)], forCountry: "GB")
+        service.store([christmas(2026)], forCountry: "gb")
+        #expect(service.holiday(for: clock, on: day(2026, 12, 25)) != nil)
+        #expect(service.holiday(for: clock, on: day(2027, 12, 25)) != nil)
+        // Past holidays stay known, but aren't "next".
+        #expect(service.nextHoliday(for: clock, on: day(2026, 12, 25))?.date == "2026-12-25")
+        #expect(service.nextHoliday(for: clock, on: day(2026, 12, 26))?.date == "2027-12-25")
     }
 
     @Test func regionsListsSubdivisionsFromHolidayData() {
@@ -693,27 +872,89 @@ struct ClockTests {
         #expect(try JSONDecoder().decode(WorldClock.self, from: legacy).region == nil)
     }
 
-    // MARK: - UpdateChecker: version comparison
+    // MARK: - TimeCopyButton
 
-    @Test func updateCheckerDetectsNewerTag() {
-        #expect(UpdateChecker.isNewer("v1.2.3", than: "1.2.2"))
-        #expect(UpdateChecker.isNewer("1.2.10", than: "1.2.9"))
-        #expect(UpdateChecker.isNewer("v2.0.0", than: "v1.9.9"))
+    @Test func copyReplacesPasteboardContents() {
+        let pasteboard = NSPasteboard.withUniqueName() // not the user's clipboard
+        defer { pasteboard.releaseGlobally() }
+        TimeCopyButton.copy("19:49", to: pasteboard)
+        TimeCopyButton.copy("05:49", to: pasteboard)
+        #expect(pasteboard.string(forType: .string) == "05:49")
+        #expect(pasteboard.pasteboardItems?.count == 1)
     }
 
-    @Test func updateCheckerSameVersionNotNewer() {
-        #expect(!UpdateChecker.isNewer("v1.2.3", than: "1.2.3"))
-        #expect(!UpdateChecker.isNewer("1.2.3", than: "v1.2.3"))
+    // MARK: - AppUpdater
+
+    @Test func updateModeMapsToSparkleSettings() {
+        #expect(UpdateMode(checks: false, downloads: false) == .manual)
+        #expect(UpdateMode(checks: false, downloads: true) == .manual)
+        #expect(UpdateMode(checks: true, downloads: false) == .notify)
+        #expect(UpdateMode(checks: true, downloads: true) == .automatic)
+        for mode in UpdateMode.allCases {
+            #expect(UpdateMode(checks: mode.checksAutomatically, downloads: mode.downloadsAutomatically) == mode)
+        }
     }
 
-    @Test func updateCheckerOlderTagNotNewer() {
-        #expect(!UpdateChecker.isNewer("v1.0.0", than: "1.2.3"))
-        #expect(!UpdateChecker.isNewer("v1.2.2", than: "v1.2.10"))
+    @Test func updateIsNoticedOnce() {
+        // First launch ever: nothing to announce
+        let fresh = freshDefaults()
+        let updater = AppUpdater()
+        updater.noteLaunch(of: "2.0.0", defaults: fresh)
+        #expect(updater.updatedToVersion == nil)
+        updater.noteLaunch(of: "2.0.0", defaults: fresh)
+        #expect(updater.updatedToVersion == nil)
+        updater.noteLaunch(of: "2.0.10", defaults: fresh)
+        #expect(updater.updatedToVersion == "2.0.10")
+        updater.dismissUpdateNote()
+        #expect(updater.updatedToVersion == nil)
+        updater.noteLaunch(of: "2.0.9", defaults: fresh) // going back isn't an update
+        #expect(updater.updatedToVersion == nil)
+
+        // Coming from a version that didn't record itself
+        let existing = freshDefaults()
+        existing.set("HH:mm", forKey: "menuBarFormat")
+        updater.noteLaunch(of: "2.0.0", defaults: existing)
+        #expect(updater.updatedToVersion == "2.0.0")
+        #expect(AppUpdater.releaseNotesURL(for: "2.0.0").lastPathComponent == "v2.0.0")
     }
 
-    @Test func updateCheckerInitialStateIsIdle() {
-        let checker = UpdateChecker()
-        #expect(checker.state == .idle)
+    @Test func updaterDoesNotRunInTests() {
+        let updater = AppUpdater()
+        updater.checkForUpdates()
+        #expect(!updater.isRunning)
+        #expect(updater.availableVersion == nil)
+    }
+
+    @Test func updateConfigurationIsInInfoPlist() throws {
+        let info = try #require(Bundle.main.infoDictionary)
+        let feed = try #require(URL(string: info["SUFeedURL"] as? String ?? ""))
+        #expect(feed.scheme == "https")
+        let key = try #require(Data(base64Encoded: info["SUPublicEDKey"] as? String ?? ""))
+        #expect(key.count == 32)
+        #expect(info["SUEnableInstallerLauncherService"] as? Bool == true)
+        #expect(info["LSUIElement"] as? Bool == true) // generated keys survive the merge
+    }
+
+    // MARK: - LaunchAtLogin: first-launch question
+
+    @Test func launchAtLoginAsksNewUsersOnly() {
+        let path = "/Applications/Clock.app"
+        #expect(LaunchAtLogin.shouldAsk(defaults: freshDefaults(), isEnabled: false, bundlePath: path))
+        #expect(!LaunchAtLogin.shouldAsk(defaults: freshDefaults(), isEnabled: true, bundlePath: path))
+
+        let existing = freshDefaults()
+        existing.set("HH:mm", forKey: "menuBarFormat")
+        #expect(!LaunchAtLogin.shouldAsk(defaults: existing, isEnabled: false, bundlePath: path))
+
+        let asked = freshDefaults()
+        asked.set(true, forKey: "launchAtLoginAsked")
+        #expect(!LaunchAtLogin.shouldAsk(defaults: asked, isEnabled: false, bundlePath: path))
+    }
+
+    @Test func launchAtLoginDoesNotAskFromTemporaryLocations() {
+        for path in ["/Volumes/Clock/Clock.app", "/private/var/folders/x/T/AppTranslocation/ABC/d/Clock.app"] {
+            #expect(!LaunchAtLogin.shouldAsk(defaults: freshDefaults(), isEnabled: false, bundlePath: path))
+        }
     }
 
     // MARK: - FormatOptions

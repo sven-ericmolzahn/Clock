@@ -12,6 +12,8 @@ final class MapTimeZonePickerViewModel {
     var editableLabel = ""
     var geocodedCountryCode: String?
     var cameraPosition: MapCameraPosition = .automatic
+    /// What the map shows right now, reported by the view.
+    var visibleRegion: MKCoordinateRegion?
 
     // Search
     var searchQuery = ""
@@ -26,6 +28,9 @@ final class MapTimeZonePickerViewModel {
         geocodeTask?.cancel()
         activeRequest?.cancel()
         clearSearch()
+
+        // An automatic camera would zoom in to street level to frame the pin.
+        if let visibleRegion { cameraPosition = .region(visibleRegion) }
 
         withAnimation(.spring(duration: 0.3)) {
             selectedCoordinate = coordinate
@@ -61,8 +66,9 @@ final class MapTimeZonePickerViewModel {
                     return
                 }
 
-                let name = item.name ?? String(localized: "Unknown")
-                let country = item.placemark.isoCountryCode
+                // The city, not the street address that was clicked.
+                let name = item.addressRepresentations?.cityName ?? item.name ?? String(localized: "Unknown")
+                let country = item.addressRepresentations?.region?.identifier
                 withAnimation(.spring(duration: 0.3)) {
                     self.geocodedCityName = name
                     self.geocodedTimeZone = item.timeZone
@@ -121,7 +127,7 @@ final class MapTimeZonePickerViewModel {
 
         let coordinate = item.location.coordinate
         let name = item.name ?? item.address?.shortAddress ?? String(localized: "Unknown")
-        let country = item.placemark.isoCountryCode
+        let country = item.addressRepresentations?.region?.identifier
 
         withAnimation(.spring(duration: 0.3)) {
             selectedCoordinate = coordinate

@@ -1,9 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Builds a format from components: drag to reorder, hover to remove, click to add.
 struct FormatBuilderView: View {
     @Binding var formatString: String
-    let presets: [(label: LocalizedStringResource, format: String)]
     let currentDate: Date
 
     @State private var tokens: [FormatToken] = []
@@ -13,31 +13,6 @@ struct FormatBuilderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             compositionStrip
-
-            Text("Preview: \(fullPreview)")
-                .foregroundStyle(.secondary)
-
-            // Presets replace the whole format; the palette below appends single
-            // components. A heading and divider keep the two from looking alike.
-            if !presets.isEmpty {
-                Text("Presets")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                FlowLayout(spacing: 6) {
-                    ForEach(presets, id: \.format) { preset in
-                        Button {
-                            formatString = preset.format
-                        } label: {
-                            Text(preset.label)
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(formatString == preset.format ? .accentColor : nil)
-                    }
-                }
-                Divider()
-            }
 
             tokenPalette
         }
@@ -78,7 +53,7 @@ struct FormatBuilderView: View {
             }
         }
         .padding(.vertical, 4)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func compositionPill(_ token: FormatToken) -> some View {
@@ -104,7 +79,10 @@ struct FormatBuilderView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 5))
+        .background(
+            token.kind.category == .separator ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(Theme.band),
+            in: RoundedRectangle(cornerRadius: 5)
+        )
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {
                 hoveredTokenID = hovering ? token.id : nil
@@ -144,8 +122,8 @@ struct FormatBuilderView: View {
     private func paletteSection(title: String, kinds: [FormatTokenKind]) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             FlowLayout(spacing: 4) {
                 ForEach(kinds, id: \.self) { kind in
                     Button {
@@ -154,22 +132,11 @@ struct FormatBuilderView: View {
                         }
                     } label: {
                         Text(kind.displayLabel)
-                            .font(.caption)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .buttonStyle(PanelButtonStyle(isSmall: true))
                 }
             }
         }
-    }
-
-    // MARK: - Preview
-
-    private var fullPreview: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: Locale.preferredLanguages[0])
-        formatter.dateFormat = FormatToken.icuString(from: tokens)
-        return formatter.string(from: currentDate)
     }
 }
 

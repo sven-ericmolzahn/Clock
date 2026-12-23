@@ -38,18 +38,28 @@ final class AppState {
         didSet { defaults.set(sprintCadenceLengthWeeks, forKey: "sprintCadenceLengthWeeks") }
     }
 
-    var sprintAutoRoll: Bool {
-        didSet { defaults.set(sprintAutoRoll, forKey: "sprintAutoRoll") }
-    }
-
     var customSprints: [Sprint] {
         didSet { saveCustomSprints() }
     }
 
+    /// The panel offers sprint planning once; after that it's in the settings.
+    var sprintHintDismissed: Bool {
+        didSet { defaults.set(sprintHintDismissed, forKey: "sprintHintDismissed") }
+    }
+
+    /// The view the panel opens with.
+    var panelMode: PanelMode {
+        didSet { defaults.set(panelMode.rawValue, forKey: "panelMode") }
+    }
+
     var currentDate: Date = Date()
 
+    /// Start of the current day. Changes once a day, so views that only depend on
+    /// the date aren't redrawn every second.
+    private(set) var today: Date = Calendar.current.startOfDay(for: Date())
+
     let holidayService = HolidayService()
-    let updateChecker = UpdateChecker()
+    let updater = AppUpdater()
 
     private var timer: Timer?
     private var lastHolidayRefresh: Date = .distantPast
@@ -91,7 +101,8 @@ final class AppState {
         self.sprintEnabled = defaults.bool(forKey: "sprintEnabled")
         self.sprintCadenceStart = (defaults.object(forKey: "sprintCadenceStart") as? Date) ?? Self.mostRecentMonday()
         self.sprintCadenceLengthWeeks = (defaults.object(forKey: "sprintCadenceLengthWeeks") as? Int).flatMap { (1...4).contains($0) ? $0 : nil } ?? 2
-        self.sprintAutoRoll = (defaults.object(forKey: "sprintAutoRoll") as? Bool) ?? true
+        self.sprintHintDismissed = defaults.bool(forKey: "sprintHintDismissed")
+        self.panelMode = defaults.string(forKey: "panelMode").flatMap(PanelMode.init(rawValue:)) ?? .month
 
         if let data = defaults.data(forKey: "customSprints"),
            let decoded = try? JSONDecoder().decode([Sprint].self, from: data) {
@@ -112,15 +123,20 @@ final class AppState {
     }
 
     private func startTimer() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.currentDate = Date()
+            let day = Calendar.current.startOfDay(for: self.currentDate)
+            if day != self.today { self.today = day }
 
             if self.currentDate.timeIntervalSince(self.lastHolidayRefresh) > 60 * 60 {
                 self.lastHolidayRefresh = self.currentDate
                 self.refreshHolidays()
             }
         }
+        // Common modes: keep ticking while a dialog or menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     private func saveWorldClocks() {
@@ -141,8 +157,21 @@ final class AppState {
         holidayService.fetchIfNeeded(for: clock)
     }
 
-    func removeWorldClocks(at offsets: IndexSet) {
-        worldClocks.remove(atOffsets: offsets)
+    /// A binding that finds the clock by id. `ForEach($worldClocks)` binds by
+    /// position instead and crashes when a row outlives its clock, which happens
+    /// while the row of a deleted clock animates away.
+    func binding(for clock: WorldClock) -> Binding<WorldClock> {
+        Binding(
+            get: { self.worldClocks.first { $0.id == clock.id } ?? clock },
+            set: { newValue in
+                guard let index = self.worldClocks.firstIndex(where: { $0.id == clock.id }) else { return }
+                self.worldClocks[index] = newValue
+            }
+        )
+    }
+
+    func removeWorldClock(_ id: UUID) {
+        worldClocks.removeAll { $0.id == id }
     }
 
     func moveWorldClocks(from source: IndexSet, to destination: Int) {
@@ -153,92 +182,6 @@ final class AppState {
         for clock in worldClocks {
             holidayService.fetchIfNeeded(for: clock)
         }
-    }
-
-    // MARK: - Sprint Resolution
-
-    /// The sprint containing `date`. Custom sprints win over cadence-derived ones.
-    func currentSprint(at date: Date) -> Sprint {
-        let calendar = Sprint.mondayCalendar
-
-        if let custom = customSprints.first(where: { $0.contains(date, calendar: calendar) }) {
-            return custom
-        }
-
-        return cadenceSprint(containing: date, calendar: calendar)
-    }
-
-    /// Step forward/backward through the merged sequence of cadence + custom sprints.
-    func sprint(offsetFromCurrent offset: Int, reference date: Date) -> Sprint {
-        let calendar = Sprint.mondayCalendar
-        let sequence = sprintSequence(around: date, calendar: calendar)
-        guard !sequence.isEmpty else {
-            return cadenceSprint(containing: date, calendar: calendar)
-        }
-        let current = currentSprint(at: date)
-        // Cadence sprints regenerate UUIDs on every call, so locate by date range.
-        let currentIndex = sequence.firstIndex(where: {
-            $0.id == current.id ||
-            ($0.startDate == current.startDate && $0.endDate == current.endDate)
-        }) ?? sequence.firstIndex(where: { $0.contains(date, calendar: calendar) })
-        ?? 0
-        let target = max(0, min(sequence.count - 1, currentIndex + offset))
-        return sequence[target]
-    }
-
-    /// The merged, ordered list used for navigation: cadence iterations in a wide window
-    /// plus any custom sprints in that window, all sorted by start date. Customs and
-    /// cadences may overlap — `currentSprint(at:)` decides which one wins for a given date.
-    private func sprintSequence(around date: Date, calendar: Calendar) -> [Sprint] {
-        let radius = 26
-        var cadence: [Sprint] = []
-        for offset in -radius...radius {
-            cadence.append(cadenceSprint(containing: date, offset: offset, calendar: calendar))
-        }
-
-        let windowStart = cadence.first?.startDate ?? date
-        let windowEnd = cadence.last?.endDate ?? date
-        let customsInWindow = customSprints.filter { sprint in
-            // `<` only — see the note in `Sprint.contains(_:calendar:)`.
-            !(sprint.endDate < windowStart) && !(windowEnd < sprint.startDate)
-        }
-
-        return (cadence + customsInWindow).sorted { $0.startDate < $1.startDate }
-    }
-
-    private func cadenceSprint(containing date: Date, calendar: Calendar) -> Sprint {
-        guard sprintAutoRoll else {
-            return makeCadenceSprint(startingAt: calendar.startOfDay(for: sprintCadenceStart), calendar: calendar)
-        }
-        return cadenceSprint(containing: date, offset: 0, calendar: calendar)
-    }
-
-    /// Cadence sprint at iteration N, where N=0 is the iteration containing `date` (when auto-rolling).
-    private func cadenceSprint(containing date: Date, offset: Int, calendar: Calendar) -> Sprint {
-        let lengthDays = sprintCadenceLengthWeeks * 7
-        let baseStart = calendar.startOfDay(for: sprintCadenceStart)
-        let day = calendar.startOfDay(for: date)
-
-        let iterationIndex: Int
-        if sprintAutoRoll {
-            let daysSinceBase = calendar.dateComponents([.day], from: baseStart, to: day).day ?? 0
-            // floor division that handles negatives
-            let n = daysSinceBase >= 0
-                ? daysSinceBase / lengthDays
-                : -(((-daysSinceBase) + lengthDays - 1) / lengthDays)
-            iterationIndex = n + offset
-        } else {
-            iterationIndex = offset
-        }
-
-        let start = calendar.date(byAdding: .day, value: iterationIndex * lengthDays, to: baseStart) ?? baseStart
-        return makeCadenceSprint(startingAt: start, calendar: calendar)
-    }
-
-    private func makeCadenceSprint(startingAt start: Date, calendar: Calendar) -> Sprint {
-        let lengthDays = sprintCadenceLengthWeeks * 7
-        let end = calendar.date(byAdding: .day, value: lengthDays - 1, to: start) ?? start
-        return Sprint(id: UUID(), name: nil, startDate: start, endDate: end, isCustom: false)
     }
 
     static func mostRecentMonday(from date: Date = Date(), calendar: Calendar = Sprint.mondayCalendar) -> Date {

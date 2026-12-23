@@ -13,10 +13,11 @@ struct MapTimeZonePicker: View {
                     Annotation("", coordinate: coordinate) {
                         Image(systemName: "mappin.circle.fill")
                             .font(.title)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Theme.accent)
                     }
                 }
             }
+            .onMapCameraChange { viewModel.visibleRegion = $0.region }
             .simultaneousGesture(
                 SpatialTapGesture()
                     .onEnded { value in
@@ -68,11 +69,12 @@ struct MapTimeZonePicker: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 9))
 
                 if !viewModel.searchResults.isEmpty {
-                    ScrollView {
+                    FittingScrollView(maxHeight: 180) {
                         VStack(spacing: 0) {
                             ForEach(viewModel.searchResults, id: \.self) { item in
                                 Button {
@@ -84,12 +86,11 @@ struct MapTimeZonePicker: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 180)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 9))
                     .padding(.top, 4)
                 }
             }
-            .padding(8)
+            .padding(10)
             .transition(.opacity)
         }
     }
@@ -97,7 +98,7 @@ struct MapTimeZonePicker: View {
     private func searchResultRow(_ item: MKMapItem) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "mappin.circle")
-                .foregroundStyle(.red)
+                .foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name ?? String(localized: "Unknown"))
                     .font(.callout)
@@ -137,7 +138,7 @@ struct MapTimeZonePicker: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(.thickMaterial, in: Capsule())
                     .padding(.bottom, 12)
             }
             .transition(.opacity)
@@ -160,7 +161,7 @@ struct MapTimeZonePicker: View {
                     .foregroundStyle(.secondary)
             }
             .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 12))
             .transition(.scale.combined(with: .opacity))
         }
     }
@@ -176,18 +177,18 @@ struct MapTimeZonePicker: View {
             VStack(spacing: 12) {
                 HStack {
                     Image(systemName: "mappin.and.ellipse")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Theme.accent)
                     Text("New Clock")
                         .font(.headline)
                     Spacer()
                     Button {
                         viewModel.reset()
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .font(.title3)
+                        Image(systemName: "xmark")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PanelIconButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Cancel")
                 }
 
                 TextField("Label", text: $viewModel.editableLabel)
@@ -206,12 +207,13 @@ struct MapTimeZonePicker: View {
                     appState.addWorldClock(label: label, timeZoneIdentifier: tz.identifier, countryCode: viewModel.geocodedCountryCode)
                     viewModel.reset()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PanelButtonStyle(isProminent: true))
+                .keyboardShortcut(.defaultAction)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(16)
             .frame(width: 260)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 12))
             .transition(.scale.combined(with: .opacity))
             .task {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -231,18 +233,18 @@ struct MapTimeZonePicker: View {
             VStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.red)
                 Text(error)
                     .font(.callout)
                     .multilineTextAlignment(.center)
                 Button("Dismiss") {
                     viewModel.reset()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PanelButtonStyle())
             }
             .padding(16)
             .frame(width: 260)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 12))
             .transition(.scale.combined(with: .opacity))
         }
     }

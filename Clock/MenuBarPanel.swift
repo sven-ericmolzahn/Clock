@@ -1,195 +1,201 @@
 import SwiftUI
 
-enum PanelTab: Hashable {
-    case clocks
-    case sprint
-}
-
 struct MenuBarPanel: View {
     @Environment(AppState.self) private var appState
-    @State private var converterInput = ""
-    @FocusState private var isConverterFocused: Bool
-    @State private var selectedTab: PanelTab = .clocks
+    @State private var panel = PanelModel(today: Calendar.current.startOfDay(for: Date()))
+
+    /// Without sprint planning there is no sprint view to show.
+    private var mode: PanelMode {
+        appState.panelMode == .sprint && !appState.sprintEnabled ? .month : appState.panelMode
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
-            if appState.sprintEnabled {
-                Picker("", selection: $selectedTab) {
-                    Text("Clocks").tag(PanelTab.clocks)
-                    Text("Sprint").tag(PanelTab.sprint)
+        VStack(spacing: 10) {
+            modePicker
+            titleBar
+
+            switch mode {
+            case .month:
+                MonthView(panel: panel)
+                SprintBox(panel: panel, mode: .month)
+                if !appState.worldClocks.isEmpty {
+                    ClockTiles(isEditing: panel.isEditingSprint && appState.sprintEnabled)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            case .sprint:
+                SprintView(panel: panel)
+                SprintBox(panel: panel, mode: .sprint)
+            case .day:
+                DayView(panel: panel)
+                if !appState.worldClocks.isEmpty {
+                    DayBox(panel: panel)
+                }
             }
 
-            if selectedTab == .sprint && appState.sprintEnabled {
-                SprintView()
-            } else {
-                clocksContent
-            }
+            footer
+        }
+        .padding((Theme.panelWidth - Theme.contentWidth) / 2)
+        .frame(width: Theme.panelWidth)
+        // A new day: don't stay on yesterday, unless the user is looking at another day.
+        .onChange(of: appState.today) { yesterday, today in
+            if panel.selectedDay == yesterday { panel.reveal(today) }
+        }
+        .onChange(of: appState.panelMode) { _, mode in
+            panel.draft = nil
+            if mode == .day { panel.isEditingSprint = false }
+            panel.reveal(panel.selectedDay)
+        }
+    }
 
+    // MARK: - Header
+
+    private var modePicker: some View {
+        @Bindable var appState = appState
+        var options: [(PanelMode, String)] = [(.month, String(localized: "Month"))]
+        if appState.sprintEnabled { options.append((.sprint, String(localized: "Sprint"))) }
+        options.append((.day, String(localized: "Day")))
+        return PanelSegments(
+            options: options,
+            selection: Binding(get: { mode }, set: { appState.panelMode = $0 }),
+            fillsWidth: true
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("View")
+    }
+
+    private var titleBar: some View {
+        HStack(spacing: 2) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+            Spacer()
+            Button("Today") { panel.goToToday(appState.today) }
+                .buttonStyle(PanelButtonStyle())
+                .padding(.trailing, 4)
+            stepButton("chevron.left", forward: false, label: "Back")
+            stepButton("chevron.right", forward: true, label: "Forward")
+        }
+    }
+
+    private var title: String {
+        switch mode {
+        case .month: DateText.string(panel.displayedMonth, template: "yMMMM")
+        case .sprint: appState.sprint(at: panel.selectedDay).dateRangeText
+        case .day: DateText.string(panel.selectedDay, template: "EEEEdMMM")
+        }
+    }
+
+    private func stepButton(_ symbol: String, forward: Bool, label: LocalizedStringKey) -> some View {
+        Button {
+            panel.draft = nil
+            panel.step(forward: forward, mode: mode, state: appState)
+        } label: {
+            Image(systemName: symbol)
+                .fontWeight(.semibold)
+        }
+        .buttonStyle(PanelIconButtonStyle())
+        .buttonRepeatBehavior(.enabled)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        VStack(spacing: 8) {
             Divider()
-
-            if case .updateAvailable(let version, let url) = appState.updateChecker.state {
-                updateBanner(version: version, url: url)
+            if let version = appState.updater.availableVersion {
+                updateBanner(version: version)
+            } else if let version = appState.updater.updatedToVersion {
+                updatedNote(version: version)
             }
-
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 SettingsLink {
-                    Text("Settings...")
+                    Image(systemName: "gearshape")
                 }
+                .buttonStyle(PanelIconButtonStyle())
+                .help("Settings...")
+                .accessibilityLabel("Settings...")
+
+                Button {
+                    appState.updater.checkForUpdates()
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(PanelIconButtonStyle())
+                .help("Check for updates")
+                .accessibilityLabel("Check for updates")
+                .disabled(!appState.updater.isRunning)
+
                 Spacer()
-                updateControl
-                Button("Quit") {
+
+                Button {
                     NSApplication.shared.terminate(nil)
+                } label: {
+                    Image(systemName: "power")
                 }
-            }
-        }
-        .padding()
-        .frame(minWidth: panelMinWidth, idealWidth: panelIdealWidth)
-        .onChange(of: appState.sprintEnabled) { _, enabled in
-            if !enabled { selectedTab = .clocks }
-        }
-    }
-
-    private var isSprintTabActive: Bool {
-        appState.sprintEnabled && selectedTab == .sprint
-    }
-
-    private var panelMinWidth: CGFloat {
-        isSprintTabActive ? 360 : 250
-    }
-
-    private var panelIdealWidth: CGFloat {
-        isSprintTabActive ? 400 : 300
-    }
-
-    @ViewBuilder
-    private var clocksContent: some View {
-        VStack(spacing: 12) {
-            CalendarView()
-
-            if !appState.worldClocks.isEmpty {
-                // One divider per section: calendar | converter + clocks | footer.
-                // The converter sits with the clocks because it drives their times.
-                Divider()
-
-                converterField
-
-                ForEach(appState.worldClocks) { clock in
-                    WorldClockRow(clock: clock, overrideDate: converterDate)
-                }
+                .buttonStyle(PanelIconButtonStyle())
+                .help("Quit")
+                .accessibilityLabel("Quit")
             }
         }
     }
 
-    // MARK: - Update Check
-
-    /// Compact icon-only control so the footer always fits Settings and Quit.
-    /// The state is spelled out in the tooltip; an available update gets its
-    /// own banner above the footer.
-    @ViewBuilder
-    private var updateControl: some View {
-        let checker = appState.updateChecker
-        switch checker.state {
-        case .checking:
-            ProgressView()
-                .controlSize(.small)
-                .frame(width: 22, height: 22)
-                .help("Checking for updates…")
-        case .idle, .upToDate, .updateAvailable, .error:
-            Button {
-                checker.check()
-            } label: {
-                updateIcon(for: checker.state)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .help(updateHelp(for: checker.state))
-        }
-    }
-
-    @ViewBuilder
-    private func updateIcon(for state: UpdateChecker.State) -> some View {
-        switch state {
-        case .upToDate:
-            Image(systemName: "checkmark.circle")
-                .foregroundStyle(.green)
-        case .updateAvailable:
-            Image(systemName: "arrow.down.circle")
-                .foregroundStyle(Color.accentColor)
-        case .error:
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
-        case .idle, .checking:
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func updateHelp(for state: UpdateChecker.State) -> String {
-        switch state {
-        case .upToDate:
-            String(localized: "Clock is up to date. Click to check again.")
-        case .updateAvailable(let version, _):
-            String(localized: "Version \(version) is available. Click to check again.")
-        case .error:
-            String(localized: "The update check failed. Click to try again.")
-        case .idle, .checking:
-            String(localized: "Check for updates")
-        }
-    }
-
-    private func updateBanner(version: String, url: URL) -> some View {
-        Link(destination: url) {
+    private func updateBanner(version: String) -> some View {
+        Button {
+            appState.updater.checkForUpdates()
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down.circle.fill")
                 Text("Version \(version) is available")
+                    .lineLimit(1)
                 Spacer(minLength: 0)
-                Text("Download")
+                Text("Install…")
                     .fontWeight(.medium)
             }
             .font(.callout)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+            .background(Theme.band, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color.accentColor)
     }
 
-    // MARK: - Converter
-
-    private var converterField: some View {
+    /// Shown once after an update, until it is clicked or closed.
+    private func updatedNote(version: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.right.arrow.left.circle")
-                .foregroundStyle(converterDate != nil ? Color.accentColor : Color.secondary)
-            TextField("Convert a time (e.g. 15:00)", text: $converterInput)
-                .textFieldStyle(.plain)
-                .focused($isConverterFocused)
-            if !converterInput.isEmpty {
-                if converterDate == nil {
-                    Image(systemName: "exclamationmark.circle")
-                        .foregroundStyle(.red)
-                        .font(.caption)
-                }
-                Button {
-                    converterInput = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
+            Image(systemName: "sparkles")
+                .foregroundStyle(Theme.accent)
+            Text("Updated to version \(version)")
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button("What's new") { appState.updater.showReleaseNotes() }
+                .buttonStyle(PanelButtonStyle())
+            Button {
+                appState.updater.dismissUpdateNote()
+            } label: {
+                Image(systemName: "xmark")
             }
+            .buttonStyle(PanelIconButtonStyle())
+            .help("Close")
+            .accessibilityLabel("Close")
         }
-        .padding(6)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .font(.callout)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var converterDate: Date? {
-        let trimmed = converterInput.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        return Self.parseTime(trimmed, relativeTo: appState.currentDate)
+    // MARK: - Parsing
+
+    /// The local start of a day given as "yyyy-MM-dd".
+    static func date(fromDayKey key: String) -> Date? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
     /// Parses a time string into a Date on the same calendar day as `reference`, in the local timezone.

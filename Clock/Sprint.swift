@@ -31,13 +31,16 @@ struct Sprint: Identifiable, Codable, Hashable {
         return !(bEnd < aStart) && !(aEnd < bStart)
     }
 
-    var displayTitle: String {
-        if let name, !name.isEmpty { return name }
-        return Self.dateRangeText(start: startDate, end: endDate)
+    /// The dates people plan with: a regular sprint runs through Sunday, but is
+    /// shown up to its last workday. Custom sprints show the dates the user chose.
+    var dateRangeText: String {
+        let days = isCustom ? [] : workdays()
+        return Self.dateRangeText(start: days.first ?? startDate, end: days.last ?? endDate)
     }
 
-    var dateRangeText: String {
-        Self.dateRangeText(start: startDate, end: endDate)
+    /// Same dates and kind. Regular sprints get a new `id` on every lookup.
+    func isSame(as other: Sprint) -> Bool {
+        isCustom == other.isCustom && startDate == other.startDate && endDate == other.endDate
     }
 
     static func dateRangeText(start: Date, end: Date) -> String {
