@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # without written release notes, the commits since the previous tag are listed
 
       - name: Import signing certificate
         env:
@@ -57,10 +59,12 @@ jobs:
             -scheme "$SCHEME" \
             -configuration Release \
             -archivePath $RUNNER_TEMP/Clock.xcarchive \
+            -derivedDataPath $RUNNER_TEMP/DerivedData \
             CODE_SIGN_IDENTITY="Developer ID Application" \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM=${{ secrets.APPLE_TEAM_ID }} \
-            MARKETING_VERSION="${GITHUB_REF_NAME#v}"
+            MARKETING_VERSION="${GITHUB_REF_NAME#v}" \
+            CURRENT_PROJECT_VERSION="${GITHUB_REF_NAME#v}"
 
       - name: Export app
         run: |
@@ -113,11 +117,50 @@ jobs:
           name: Clock.dmg
           path: ${{ runner.temp }}/Clock.dmg
 
+      # The app reads this feed from releases/latest/download/appcast.xml. It is
+      # generated after stapling because the signature covers the final DMG.
+      - name: Create signed update feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          FEED_DIR="$RUNNER_TEMP/feed"
+          mkdir -p "$FEED_DIR"
+          cp "$RUNNER_TEMP/$APP_NAME.dmg" "$FEED_DIR/"
+
+          # Shown in the update window and as text of the GitHub release.
+          NOTES="release-notes/$GITHUB_REF_NAME"
+          if [ -f "$NOTES.md" ]; then
+            cp "$NOTES.md" "$FEED_DIR/$APP_NAME.md"
+          else
+            PREVIOUS_TAG=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            git log --no-merges --format='- %s' "${PREVIOUS_TAG:+$PREVIOUS_TAG..}$GITHUB_REF_NAME" > "$FEED_DIR/$APP_NAME.md"
+          fi
+
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | \
+            "$RUNNER_TEMP/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast" \
+            --ed-key-file - \
+            --embed-release-notes \
+            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            --link "https://github.com/$GITHUB_REPOSITORY" \
+            --full-release-notes-url "https://github.com/$GITHUB_REPOSITORY/releases" \
+            "$FEED_DIR"
+
+          python3 .github/scripts/localize_appcast.py "$FEED_DIR/appcast.xml" "$NOTES"
+          xmllint --noout "$FEED_DIR/appcast.xml"
+
+          # Never publish a feed the app would reject.
+          grep -q 'sparkle:edSignature=' "$FEED_DIR/appcast.xml"
+          grep -q "<sparkle:version>${GITHUB_REF_NAME#v}</sparkle:version>" "$FEED_DIR/appcast.xml"
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ runner.temp }}/Clock.dmg
-          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}/Clock.dmg
+            ${{ runner.temp }}/feed/appcast.xml
+          fail_on_unmatched_files: true
+          body_path: ${{ runner.temp }}/feed/Clock.md
+          generate_release_notes: true # adds the link to the full changelog
 
       - name: Update Homebrew tap
         env:
@@ -135,9 +178,10 @@ jobs:
 
             url "https://github.com/sven-ericmolzahn/Clock/releases/download/v#{version}/Clock.dmg"
             name "Clock"
-            desc "Menubar world clock with holidays, flags, and time converter"
+            desc "Menu bar world clock with calendar, day timeline, and sprint planning"
             homepage "https://github.com/sven-ericmolzahn/Clock"
 
+            auto_updates true
             depends_on macos: ">= :tahoe"
 
             app "Clock.app"
