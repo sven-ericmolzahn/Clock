@@ -182,12 +182,13 @@ jobs:
             homepage "https://github.com/sven-ericmolzahn/Clock"
 
             auto_updates true
-            depends_on macos: ">= :tahoe"
+            depends_on macos: :tahoe
 
             app "Clock.app"
 
             zap trash: [
-              "~/Library/Preferences/com.molzahn.Clock.plist",
+              "~/Library/Application Scripts/com.molzahn.Clock",
+              "~/Library/Containers/com.molzahn.Clock",
             ]
           end
           CASK

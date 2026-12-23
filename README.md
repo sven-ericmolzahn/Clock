@@ -61,9 +61,10 @@ Clock lives in your menu bar and shows the current time just the way you like it
 ### Homebrew
 
 ```bash
-brew tap sven-ericmolzahn/clock
-brew install --cask clock
+brew install --cask sven-ericmolzahn/clock/clock
 ```
+
+Homebrew asks once whether you trust the cask, because it comes from its own tap.
 
 ### Download
 
